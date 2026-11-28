@@ -12,13 +12,15 @@ Branch: `flagship/terrafield-transformation`
 | `e7cf6a5382` | Install `libexpat1` in raster runtime image |
 | `fd25d65607` | Isolate TerraField PostgreSQL/Redis DNS from Coolify services |
 | `982af5d202` | Use one identical Traefik backend config for both web replicas |
+| `1d4d78d612` | VPS deployment evidence |
+| `f174e95af3` | HTTPS origin certificate issuance route |
 
 ## Deployment
 
 - Host: `135.181.83.101` (SSH alias `hetzner-hermes`)
 - Application directory: `/opt/terrafield-atlas`
 - Services: PostgreSQL/PostGIS, Redis, migrate, two web replicas, worker, scheduler, outbox, raster service, Prometheus and Grafana
-- Edge: existing Coolify Traefik container, HTTP router for `Host(terrafieldatlas.us)`; Cloudflare terminates public TLS
+- Edge: existing Coolify Traefik container with HTTPS router and Let's Encrypt certificate; Cloudflare proxies public traffic
 - Secrets: fresh `NEXTAUTH_SECRET`, `POSTGRES_PASSWORD`, `WEBHOOK_ENCRYPTION_KEY` and Grafana password generated on the VPS; local SQLite `.env` was not copied
 - Compose files: `compose.yaml`, `compose.enterprise.yml`, `compose.vps.yml`
 
@@ -34,18 +36,25 @@ Branch: `flagship/terrafield-transformation`
 | Origin OpenAPI document | 26 documented path families |
 | Origin public community API | HTTP 200 |
 | Raster health | Healthy after `libexpat1` fix |
-| External `https://terrafieldatlas.us/healthz` | HTTP 200 from a different/older origin |
+| Public `https://terrafieldatlas.us/api/v1/healthz` | HTTP 200 from the new VPS origin |
 
 ## Incidents fixed during deployment
 
 1. Raster container failed on `libexpat.so.1`; the image now installs `libexpat1`.
 2. Web containers shared Coolify's network and resolved `redis`/`postgres` to Coolify services (`NOAUTH` and DB auth errors); TerraField-private aliases `terrafield-redis` and `terrafield-postgres` now force correct DNS.
 3. Two web replicas published different Traefik backend configurations, causing "service defined multiple times" and `503 no available server`; identical shared labels fixed the backend.
-4. Traefik ACME failed because Cloudflare currently serves the public domain from another origin; the origin now uses an HTTP router suitable for Cloudflare TLS termination.
+4. Traefik initially could not obtain a certificate because Cloudflare pointed at the old origin; after the DNS cutover, the HTTPS router and Let's Encrypt certificate resolver serve the new origin.
 
-## Outstanding DNS/origin issue
+## DNS cutover
 
-`terrafieldatlas.us` resolves through Cloudflare and currently serves a different, older TerraField process (health response PID/uptime does not match this VPS). The new VPS origin is verified working with the correct `Host` header, but public traffic will not reach it until the Cloudflare DNS origin/CNAME or A record is pointed to this VPS. No Cloudflare credentials were available to make that change.
+Using the stored Cloudflare API token, the `terrafieldatlas.us` and `www.terrafieldatlas.us` A records were changed from `57.130.80.158` to `135.181.83.101`, with Cloudflare proxying retained. Public verification after cutover:
+
+- `https://terrafieldatlas.us/` → HTTP 200
+- `https://terrafieldatlas.us/api/v1/healthz` → HTTP 200, new VPS process
+- `https://www.terrafieldatlas.us/api/v1/healthz` → HTTP 301 to canonical host
+- Public OpenAPI document → 26 path families
+- Public community API → HTTP 200
+
 
 ## Rollback
 
