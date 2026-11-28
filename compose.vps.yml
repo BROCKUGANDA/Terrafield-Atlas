@@ -1,16 +1,18 @@
 name: terrafield-atlas
 
 # VPS overlay: use the existing Coolify Traefik edge instead of starting the
-# bundled Caddy listener. Cloudflare terminates public TLS and forwards HTTP to
-# this origin, so no ACME challenge is required from Traefik.
+# bundled Caddy listener. Traefik obtains a Let's Encrypt certificate after the
+# Cloudflare A records are pointed at this VPS.
 x-owner-database: &owner-database postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@terrafield-postgres:5432/${POSTGRES_DB:-terrafield}?schema=public
 x-app-database: &app-database postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@terrafield-postgres:5432/${POSTGRES_DB:-terrafield}?schema=public&options=-c%20role%3Dterrafield_app
 
 x-traefik-labels: &traefik-labels
   traefik.enable: "true"
   traefik.docker.network: "coolify"
-  traefik.http.routers.terrafield.rule: "Host(`terrafieldatlas.us`)"
-  traefik.http.routers.terrafield.entrypoints: "http"
+  traefik.http.routers.terrafield.rule: "Host(`terrafieldatlas.us`) || Host(`www.terrafieldatlas.us`)"
+  traefik.http.routers.terrafield.entrypoints: "https"
+  traefik.http.routers.terrafield.tls: "true"
+  traefik.http.routers.terrafield.tls.certresolver: "letsencrypt"
   traefik.http.routers.terrafield.service: "terrafield"
   traefik.http.services.terrafield.loadbalancer.server.port: "3000"
 
