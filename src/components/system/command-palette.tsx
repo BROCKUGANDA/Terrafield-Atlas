@@ -7,14 +7,19 @@ import {
   Settings, Home, Command, RefreshCw, ClipboardCopy, LogOut, Keyboard,
   Download, MapPin, Search, CircleSlash, Compass, Building2, CreditCard, BrainCircuit, Database,
   ShoppingBasket,
+  Users, Siren, WifiOff, Wheat, Droplets, ChartNoAxesCombined, TriangleAlert,
 } from 'lucide-react';
 import { useSession, type ViewKey } from '@/components/state/store';
 import { useUiStore } from '@/components/state/ui-store';
 import { useTourStore } from '@/components/state/tour-store';
 import { logEvent } from '@/components/state/log-store';
+import { useLocale } from '@/components/locale-switcher';
 import { api, ApiRequestError, type IngestOutcome } from '@/lib/api-client';
+import { useCapabilities } from '@/components/system/capability-gate';
+import { canAccessView, type ViewCapabilities } from '@/lib/view-access';
 import { waitForJob } from '@/lib/jobs/client';
 import { useToast } from '@/hooks/use-toast';
+import { t } from '@/lib/i18n';
 import {
   CommandDialog, CommandInput, CommandList, CommandEmpty, CommandGroup,
   CommandItem, CommandSeparator, CommandShortcut,
@@ -22,7 +27,7 @@ import {
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
-const NAV_ITEMS: { key: ViewKey; label: string; icon: React.ComponentType<{ className?: string }>; shortcut: string; blurb: string }[] = [
+const NAV_ITEMS: { key: ViewKey; label: string; icon: React.ComponentType<{ className?: string }>; shortcut?: string; blurb: string }[] = [
   { key: 'landing', label: 'Mission Overview', icon: Home, shortcut: 'O', blurb: 'Mission brief & demo access' },
   { key: 'dashboard', label: 'Earth Intelligence', icon: LayoutDashboard, shortcut: 'D', blurb: 'POWER coverage & ingestion' },
   { key: 'explorer', label: 'Geospatial Explorer', icon: Map, shortcut: 'E', blurb: 'GIBS imagery & fire layers' },
@@ -33,12 +38,24 @@ const NAV_ITEMS: { key: ViewKey; label: string; icon: React.ComponentType<{ clas
   { key: 'rotation', label: 'Rotation Planner', icon: Sprout, shortcut: 'R', blurb: 'Compare scenario scores' },
   { key: 'markets', label: 'Market Prices', icon: ShoppingBasket, shortcut: 'M', blurb: 'HDX/WFP monthly food prices' },
   { key: 'reports', label: 'Field Reports', icon: FileText, shortcut: 'B', blurb: 'Assembled evidence documents' },
+  { key: 'community', label: 'Community Feed', icon: Users, blurb: 'Public reports & verified community observations' },
+  { key: 'response', label: 'Incident Response', icon: Siren, blurb: 'Assigned incidents, assessments & interventions' },
+  { key: 'offline', label: 'Offline Workspace', icon: WifiOff, blurb: 'Queued field mutations & synchronization conflicts' },
+  { key: 'food', label: 'Food Security', icon: Wheat, blurb: 'Published food-security summaries' },
+  { key: 'water', label: 'Water Assessment', icon: Droplets, blurb: 'Published water-assessment summaries' },
+  { key: 'impact', label: 'Impact Metrics', icon: ChartNoAxesCombined, blurb: 'Defined outcomes & verified observations' },
+  { key: 'hazards', label: 'Hazard Assessment', icon: TriangleAlert, blurb: 'Reviewed hazard evidence & confidence' },
   { key: 'organizations', label: 'Organization Workspace', icon: Building2, shortcut: 'G', blurb: 'Teams, workspaces & invitations' },
   { key: 'billing', label: 'Plans & Usage', icon: CreditCard, shortcut: 'U', blurb: 'Entitlements, API keys & webhooks' },
   { key: 'intelligence', label: 'Atlas Intelligence', icon: BrainCircuit, shortcut: 'I', blurb: 'Approved evidence-grounded tool plans' },
   { key: 'provenance', label: 'Evidence & Provenance', icon: ScrollText, shortcut: 'P', blurb: 'Request ledger & licenses' },
   { key: 'settings', label: 'System Health', icon: Settings, shortcut: 'S', blurb: 'Engines, cache, breakers' },
 ];
+
+/** Role-filtered module commands; missing capabilities never reveal private workspaces. */
+export function getVisibleNavigationCommands(capabilities?: ViewCapabilities | null) {
+  return NAV_ITEMS.filter((item) => canAccessView(item.key, capabilities));
+}
 
 /** Header trigger chip: ⌘K opens the palette from anywhere. */
 export function CommandPaletteTrigger({ className }: { className?: string }) {
@@ -73,6 +90,8 @@ export function CommandPaletteTrigger({ className }: { className?: string }) {
 /** The ⌘K console command palette + keyboard-shortcuts overlay. */
 export function CommandPalette() {
   const { view, setView, location, setLocation, activeFarmId, setActiveFarmId, operator, logout } = useSession();
+  const capabilities = useCapabilities();
+  const locale = useLocale();
   const setPaletteOpen = useUiStore((s) => s.setPaletteOpen);
   const setHelpOpen = useUiStore((s) => s.setHelpOpen);
   const setLogOpen = useUiStore((s) => s.setLogOpen);
@@ -167,6 +186,8 @@ export function CommandPalette() {
     toast({ title: 'Signed out', description: 'Operator session closed. Persisted console state kept for the next sign-in.' });
   };
 
+  const visibleNavItems = getVisibleNavigationCommands(capabilities.data);
+
   return (
     <CommandDialog
       open={paletteOpen}
@@ -185,23 +206,24 @@ export function CommandPalette() {
         </CommandEmpty>
 
         <CommandGroup heading="Navigate" className="[&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[9px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-mission [&_[cmdk-group-heading]]:text-nasa">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
+            const label = t(locale, `nav.${item.key}` as Parameters<typeof t>[1]);
             return (
               <CommandItem
                 key={item.key}
-                value={`${item.label} ${item.key} ${item.blurb}`}
+                value={`${item.label} ${label} ${item.key} ${item.blurb}`}
                 onSelect={() => {
                   setView(item.key);
-                  logEvent({ severity: 'info', category: 'SYSTEM', title: `Module opened — ${item.label}`, detail: 'Via command palette.', view: item.key });
+                  logEvent({ severity: 'info', category: 'SYSTEM', title: `Module opened — ${label}`, detail: 'Via command palette.', view: item.key });
                   close();
                 }}
                 className="text-[13px] data-[selected=true]:bg-nasa/10 data-[selected=true]:text-ink"
               >
                 <Icon className={cn('h-4 w-4', view === item.key ? 'text-nasa' : 'text-faint')} aria-hidden />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate">{label}</span>
                 <span className="ml-2 hidden truncate text-[11px] text-faint xl:inline">{item.blurb}</span>
-                <CommandShortcut className="telemetry text-[10px] text-faint">{item.shortcut}</CommandShortcut>
+                {item.shortcut && <CommandShortcut className="telemetry text-[10px] text-faint">{item.shortcut}</CommandShortcut>}
               </CommandItem>
             );
           })}

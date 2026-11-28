@@ -723,9 +723,13 @@ export interface ProvenanceResponse {
     correlationId: string | null;
     retrievedAt: string;
   }[];
+  requestLogAvailable: boolean;
+  requestLogUnavailable: { reason: string } | null;
   sources: DataSourceRow[];
   recentTrendAnalyses: unknown[];
   recentJobs: unknown[];
+  recentJobsUnavailable: { reason: string } | null;
+  recentJobsScope: 'organization-and-public' | 'account-and-public' | 'public';
   methodologyPointer: string;
 }
 
@@ -884,13 +888,17 @@ export interface ReportResponse {
   generatedAt: string;
   reportId?: string;
   persisted?: boolean;
+  testedHypotheses: number;
   farm: { id: string; name: string; location: { lat: number; lon: number }; country: string | null; region: string | null; areaHa: number | null; cropHistory: { season: string; crop: string; family?: string }[]; notes: string | null };
   environmentalRecord: { available: boolean; observationCount: number; period: { start: string | null; end: string | null }; datasetVersions: string[]; sources: string; climatology: { rainfallMonthlyMedianMm: number[]; years: number } | null; thermal: { meanMonthlyTemperatureC: number[]; years: number } | null };
   trendAnalyses: { variable: string; label: string; unit: string; direction: string; significant: boolean; slopePerYear: number | null; ci: (number | null)[]; pValue: number | null; fdrAdjustedP: number | null; sampleCount: number; method: string; minSampleSatisfied: boolean; interpretation: string }[];
   annualSeries: Record<string, { year: number; value: number; n: number }[]>;
   soilInformation: { measured: Record<string, unknown> | null; supplementaryModeled: Record<string, unknown> | null; note: string };
   rotationScenarios: { name: string; cropKeys: string[]; ruleVersion: string; overallScore: number; confidence: number; incompatible: { rule: string; detail: string }[]; fullResult: RotationResult; createdAt: string }[];
-  provenance: { provider: string; datasetId: string | null; operation: string; status: number; ok: boolean; latencyMs: number; retrievedAt: string; requestUrl: string }[];
+  provenance: { id: string; provider: string; datasetId: string | null; operation: string; status: number; ok: boolean; latencyMs: number; retrievedAt: string; requestUrl: string; correlationId: string | null }[];
+  provenanceScope: 'organization' | 'unavailable';
+  provenanceUnavailable: { reason: string } | null;
+  provenanceNote: string;
   methodology: { trendEngine: string; rotationEngine: string; honestyRules: string[] };
   limitations: string[];
 }
@@ -926,7 +934,8 @@ export interface RasterStatsResponse {
   limitations: string[];
   artifactRef?: string;
   artifactBytes?: number;
-  rasterAsset?: { assetId: string; artifactRef: string };
+  artifactScan?: { status: 'pending' | 'clean' | 'rejected'; reason?: string; scanner?: string; scannedAt?: string };
+  rasterAsset?: { assetId: string; artifactRef: string; scanStatus: 'pending' | 'clean'; available: boolean };
 }
 
 export interface RasterAssetRecord {
@@ -936,6 +945,8 @@ export interface RasterAssetRecord {
   sourceHash: string;
   artifactRef: string;
   artifactBytes: number;
+  scanStatus: 'pending' | 'clean' | 'rejected';
+  scannedAt: string | null;
   createdAt: string;
   lineage: Record<string, unknown>;
 }
@@ -1003,6 +1014,24 @@ export interface OrganizationDetail {
   workspaces: Workspace[];
   subscriptions: BillingSubscription[];
   _count: { farms: number; memberships: number; reports: number; agentRuns: number };
+}
+
+export interface AccountCapabilities {
+  authenticated: boolean;
+  isAdmin: boolean;
+  permissions: string[];
+  canRunAnalysis: boolean;
+  canWriteFarms: boolean;
+  canPersistReports: boolean;
+  canManageOrganizations: boolean;
+  canManageBilling: boolean;
+  canAssignPlans: boolean;
+  canIssueInvoices: boolean;
+  canSettleInvoices: boolean;
+  canVoidInvoices: boolean;
+  canManageApiKeys: boolean;
+  canManageWebhooks: boolean;
+  canInvalidateCache: boolean;
 }
 
 export interface BillingPlan {
@@ -1176,7 +1205,7 @@ export const api = {
   createApiKey: (body: { name: string; scopes: string[]; expiresInDays?: number }) =>
     request<{ key: ApiKeyRecord; secret: string; note: string }>('/api/v1/api-keys', { method: 'POST', body: JSON.stringify(body) }),
   revokeApiKey: (id: string) => request<{ revoked: boolean; id: string }>(`/api/v1/api-keys/${id}`, { method: 'DELETE' }),
-  capabilities: () => request<{ isAdmin: boolean }>('/api/v1/account/capabilities'),
+  capabilities: () => request<AccountCapabilities>('/api/v1/account/capabilities'),
   adminOverview: () => request<AdminOverview>('/api/v1/admin/overview'),
   updateFeatureFlag: (body: { key: string; description: string; enabled: boolean; rolloutJson?: string }) =>
     request<{ flag: AdminOverview['featureFlags'][number] }>('/api/v1/admin/feature-flags', { method: 'PATCH', body: JSON.stringify(body) }),

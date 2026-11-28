@@ -13,6 +13,7 @@ import { HudPanel, SectionHeader, StatusPill, TelemetryStat } from '@/components
 import { FaultPanel } from '@/components/system/query-state';
 import { useOrganizationStore } from '@/components/state/organization-store';
 import { ApiKeysPanel } from '@/components/api-keys-panel';
+import { CapabilityGate, useCapabilities } from '@/components/system/capability-gate';
 import { WebhooksPanel } from '@/components/webhooks-panel';
 
 const METRIC_LABELS: Record<string, string> = {
@@ -257,6 +258,7 @@ function OnchainSupportCard() {
       )}
 
       {data?.enabled && (
+        <CapabilityGate capability="authenticated">
         <div className="grid gap-3 lg:grid-cols-2">
           <div className="grid gap-2">
             <p className="text-[11px] text-dim">Choose a voluntary amount ({symbol} on chain {data.chainId}). Minimum ${(data.minAmountMinor / 100).toFixed(2)}, maximum ${(data.maxAmountMinor / 100).toFixed(2)}.</p>
@@ -362,6 +364,7 @@ function OnchainSupportCard() {
             )}
           </div>
         </div>
+        </CapabilityGate>
       )}
     </HudPanel>
   );
@@ -370,6 +373,7 @@ function OnchainSupportCard() {
 export function BillingView() {
   const { toast } = useToast();
   const activeOrganizationId = useOrganizationStore((state) => state.activeOrganizationId);
+  const capabilities = useCapabilities();
   const billing = useQuery({ queryKey: ['billing'], queryFn: api.billing, retry: 1 });
   const changePlan = useMutation({
     mutationFn: (planCode: string) => api.updateBilling({ planCode }),
@@ -395,6 +399,7 @@ export function BillingView() {
     queryKey: ['billing-invoices', activeOrganizationId],
     queryFn: () => billingRequest<InvoiceListResponse>('/api/v1/billing/invoices'),
     retry: 1,
+    enabled: capabilities.data?.canManageBilling === true,
   });
   const [settlingId, setSettlingId] = useState<string | null>(null);
   const [settleAmount, setSettleAmount] = useState('');
@@ -438,6 +443,11 @@ export function BillingView() {
   const currentCode = billing.data?.subscription.plan?.code ?? billing.data?.plans.find((plan) => plan.id === billing.data?.subscription.planId)?.code;
   const entitlements = billing.data?.entitlements;
   const usage = billing.data?.usage ?? {};
+  const canAssignPlans = capabilities.data?.canAssignPlans === true;
+  const canIssueInvoices = capabilities.data?.canIssueInvoices === true;
+  const canSettleInvoices = capabilities.data?.canSettleInvoices === true;
+  const canVoidInvoices = capabilities.data?.canVoidInvoices === true;
+  const canManageBilling = capabilities.data?.canManageBilling === true;
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6">
@@ -478,7 +488,13 @@ export function BillingView() {
                 <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 text-signal" />API access: {plan.entitlements.capabilities.api_access ? 'included' : 'not included'}</li>
                 <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 text-signal" />Webhooks: {plan.entitlements.capabilities.webhooks ? 'included' : 'not included'}</li>
               </ul>
-              <Button variant={current ? 'outline' : 'default'} disabled={current || changePlan.isPending} onClick={() => changePlan.mutate(plan.code)} className="mt-auto h-9 font-mono text-xs uppercase tracking-wide-mc">{current ? 'Current plan' : 'Select plan'}</Button>
+              {current ? (
+                <Button variant="outline" disabled className="mt-auto h-9 font-mono text-xs uppercase tracking-wide-mc">Current plan</Button>
+              ) : canAssignPlans ? (
+                <Button disabled={changePlan.isPending} onClick={() => changePlan.mutate(plan.code)} className="mt-auto h-9 font-mono text-xs uppercase tracking-wide-mc">Select plan</Button>
+              ) : (
+                <p className="mt-auto text-[11px] leading-relaxed text-faint">Plan assignment is unavailable to this account. A platform administrator must change plans.</p>
+              )}
             </HudPanel>
           );
         })}
@@ -488,19 +504,25 @@ export function BillingView() {
         <div className="flex flex-wrap items-center gap-2">
           <Receipt className="h-4 w-4 text-signal" />
           <h3 className="font-display text-sm font-bold uppercase tracking-wide-mc text-ink">Invoices & manual settlement</h3>
-          <Button
-            variant="outline"
-            className="ml-auto h-8 border-edge font-mono text-[10px] uppercase tracking-wide-mc"
-            onClick={() => issueInvoice.mutate()}
-            disabled={issueInvoice.isPending || !billing.data?.subscription.id}
-          >
-            Issue period invoice
-          </Button>
+          {canIssueInvoices ? (
+            <Button
+              variant="outline"
+              className="ml-auto h-8 border-edge font-mono text-[10px] uppercase tracking-wide-mc"
+              onClick={() => issueInvoice.mutate()}
+              disabled={issueInvoice.isPending || !billing.data?.subscription.id}
+            >
+              Issue period invoice
+            </Button>
+          ) : (
+            <span className="ml-auto text-[10px] text-faint">Invoice administration unavailable for this role</span>
+          )}
         </div>
         <p className="max-w-3xl text-[11px] leading-relaxed text-dim">
           Settlement is recorded manually against a bank transfer or cash receipt by an authorized billing manager. No card processor or payment provider is connected, so the platform never charges a card. Recording a settlement marks the invoice paid and activates the linked subscription for the next period.
         </p>
-        {invoices.isError ? (
+        {!canManageBilling ? (
+          <p className="text-[11px] leading-relaxed text-faint">Invoice records and administration are unavailable to this account or organization role.</p>
+        ) : invoices.isError ? (
           <FaultPanel error={invoices.error} onRetry={() => invoices.refetch()} label="Invoices" />
         ) : (
           <div className="grid gap-3">
@@ -513,27 +535,32 @@ export function BillingView() {
                   <span className="telemetry text-[10px] text-faint">{formatPeriod(invoice)}</span>
                   <span className="text-[10px] text-faint">due {invoice.dueAt.slice(0, 10)}</span>
                   {invoice.status === 'open' && (
-                    <div className="ml-auto flex gap-2">
-                      <Button
-                        variant="outline"
-                        className="h-8 border-edge font-mono text-[10px] uppercase tracking-wide-mc"
-                        onClick={() => {
-                          setSettlingId(settlingId === invoice.id ? null : invoice.id);
-                          setSettleAmount((invoice.amountMinor / 100).toFixed(2));
-                          setSettleMethod('manual_bank');
-                          setSettleReference('');
-                        }}
-                      >
-                        {settlingId === invoice.id ? 'Close form' : 'Record settlement'}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        className="h-8 font-mono text-[10px] uppercase tracking-wide-mc text-crit"
-                        onClick={() => voidOne.mutate(invoice.id)}
-                        disabled={voidOne.isPending}
-                      >
-                        Void
-                      </Button>
+                    <div className="ml-auto flex flex-wrap gap-2">
+                      {canSettleInvoices && (
+                        <Button
+                          variant="outline"
+                          className="h-8 border-edge font-mono text-[10px] uppercase tracking-wide-mc"
+                          onClick={() => {
+                            setSettlingId(settlingId === invoice.id ? null : invoice.id);
+                            setSettleAmount((invoice.amountMinor / 100).toFixed(2));
+                            setSettleMethod('manual_bank');
+                            setSettleReference('');
+                          }}
+                        >
+                          {settlingId === invoice.id ? 'Close form' : 'Record settlement'}
+                        </Button>
+                      )}
+                      {canVoidInvoices && (
+                        <Button
+                          variant="ghost"
+                          className="h-8 font-mono text-[10px] uppercase tracking-wide-mc text-crit"
+                          onClick={() => voidOne.mutate(invoice.id)}
+                          disabled={voidOne.isPending}
+                        >
+                          Void
+                        </Button>
+                      )}
+                      {!canSettleInvoices && !canVoidInvoices && <span className="text-[10px] text-faint">No invoice mutation controls for this role</span>}
                     </div>
                   )}
                 </div>
@@ -542,7 +569,7 @@ export function BillingView() {
                     {invoice.payments.map((payment) => `${payment.method}${payment.reference ? ` · ${payment.reference}` : ''} · ${formatMoney(payment.amountMinor, payment.currency)} · ${payment.status}`).join('  |  ')}
                   </p>
                 )}
-                {settlingId === invoice.id && (
+                {canSettleInvoices && settlingId === invoice.id && (
                   <form
                     className="grid gap-2 rounded-sm border border-edge bg-panel-2/50 p-2 md:grid-cols-4"
                     onSubmit={(event) => {
@@ -584,7 +611,11 @@ export function BillingView() {
               </div>
             ))}
             {!invoices.isLoading && (invoices.data?.invoices.length ?? 0) === 0 && (
-              <p className="text-[11px] leading-relaxed text-dim">No invoices yet. Issue the current period invoice to open a manual settlement record. Payment provider integration is intentionally absent until an adapter is reviewed.</p>
+              <p className="text-[11px] leading-relaxed text-dim">
+                {canIssueInvoices
+                  ? 'No invoices yet. Issue the current period invoice to open a manual settlement record. Payment provider integration is intentionally absent until an adapter is reviewed.'
+                  : 'No invoices are available to this role.'}
+              </p>
             )}
           </div>
         )}
@@ -596,11 +627,15 @@ export function BillingView() {
         <HudPanel calm className="flex flex-wrap items-center gap-3 p-4">
           <Gauge className="h-4 w-4 text-caution" />
           <p className="text-xs text-dim">Cancellation changes subscription state only; it does not delete organization data.</p>
-          {billing.data.subscription.status === 'canceled' ? <Button variant="outline" className="ml-auto h-8 font-mono text-[10px] uppercase tracking-wide-mc" onClick={() => resume.mutate()} disabled={resume.isPending}>Resume subscription</Button> : <Button variant="outline" className="ml-auto h-8 border-crit/40 font-mono text-[10px] uppercase tracking-wide-mc text-crit" onClick={() => cancel.mutate()} disabled={cancel.isPending}>Cancel subscription</Button>}
+          {canManageBilling
+            ? billing.data.subscription.status === 'canceled'
+              ? <Button variant="outline" className="ml-auto h-8 font-mono text-[10px] uppercase tracking-wide-mc" onClick={() => resume.mutate()} disabled={resume.isPending}>Resume subscription</Button>
+              : <Button variant="outline" className="ml-auto h-8 border-crit/40 font-mono text-[10px] uppercase tracking-wide-mc text-crit" onClick={() => cancel.mutate()} disabled={cancel.isPending}>Cancel subscription</Button>
+            : <span className="ml-auto text-[10px] text-faint">Subscription changes unavailable for this role</span>}
         </HudPanel>
       )}
-      <ApiKeysPanel />
-      <WebhooksPanel />
+      <CapabilityGate capability="canManageApiKeys"><ApiKeysPanel /></CapabilityGate>
+      <CapabilityGate capability="canManageWebhooks"><WebhooksPanel /></CapabilityGate>
     </div>
   );
 }

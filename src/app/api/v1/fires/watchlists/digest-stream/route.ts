@@ -11,8 +11,7 @@ import {
 } from '@/lib/fires/digest-push';
 import { digestChannel, digestChannelStatus } from '@/lib/fires/digest-channel';
 import { schedulerEnabled, schedulerStatusTickSec } from '@/lib/scheduler';
-import { getToken } from 'next-auth/jwt';
-import { db } from '@/lib/db';
+import { getSessionAccount } from '@/lib/auth';
 
 /**
  * GET /api/v1/fires/watchlists/digest-stream — the push-style digest delivery
@@ -88,13 +87,7 @@ export const GET = apiHandler(async (req: NextRequest, { correlationId }) => {
   // Only the signed NextAuth cookie establishes an audience. Query parameters
   // and client-supplied owner headers never participate in authorization.
   const sessionOwner = async (): Promise<string | null> => {
-    try {
-      if (!process.env.NEXTAUTH_SECRET) return null;
-      const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
-      if (!token?.sub || typeof token.exp !== 'number' || token.exp * 1000 <= Date.now()) return null;
-      const user = await db.accountUser.findUnique({ where: { id: token.sub }, select: { id: true, emailVerified: true } });
-      return user?.emailVerified && token.exp * 1000 > Date.now() ? user.id : null;
-    } catch { return null; }
+    try { return (await getSessionAccount(req))?.id ?? null; } catch { return null; }
   };
   const ownerId = await sessionOwner();
   let keepaliveTimer: ReturnType<typeof setInterval> | null = null;

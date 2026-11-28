@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from rasterio.errors import RasterioError
 
 from processing import Bbox, process_raster_bytes
 from dataset_processing import process_dataset_bytes
 from artifacts import persist_result
+from scanning import scan_upload
+from upload_limits import BoundedBodyMiddleware
 
 app = FastAPI(title="TerraField Raster Processing Service", version="2026.11")
+app.add_middleware(BoundedBodyMiddleware)
 MAX_BYTES = 50 * 1024 * 1024
 
 
@@ -27,8 +33,11 @@ async def raster_stats(
     data = await file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(status_code=413, detail="raster exceeds 50 MB upload limit")
-    parsed_bbox = Bbox.model_validate_json(bbox) if bbox else None
+    scan = await asyncio.to_thread(scan_upload, data, file.filename or "raster.tif", file.content_type or "application/octet-stream")
+    if scan.status == "rejected":
+        raise HTTPException(status_code=422, detail="upload was rejected by the configured malware scanner")
     try:
+        parsed_bbox = Bbox.model_validate_json(bbox) if bbox else None
         result = process_raster_bytes(
             data,
             band=band,
@@ -36,8 +45,8 @@ async def raster_stats(
             target_crs=target_crs,
             target_resolution=target_resolution,
         )
-        return persist_result(result) if persist else result
-    except ValueError as error:
+        return persist_result(result, scan) if persist else result
+    except (ValueError, RasterioError, OSError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
@@ -54,9 +63,12 @@ async def dataset_stats(
 ) -> dict:
     data = await file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
-        raise HTTPException(status_code=413, detail="dataset exceeds 100 MB upload limit")
-    parsed_bbox = Bbox.model_validate_json(bbox) if bbox else None
+        raise HTTPException(status_code=413, detail="dataset exceeds 50 MB upload limit")
+    scan = await asyncio.to_thread(scan_upload, data, file.filename or "dataset.nc", file.content_type or "application/octet-stream")
+    if scan.status == "rejected":
+        raise HTTPException(status_code=422, detail="upload was rejected by the configured malware scanner")
     try:
+        parsed_bbox = Bbox.model_validate_json(bbox) if bbox else None
         result = process_dataset_bytes(
             data,
             filename=file.filename or "dataset.nc",
@@ -67,6 +79,6 @@ async def dataset_stats(
             target_resolution=target_resolution,
             crs_override=crs,
         )
-        return persist_result(result) if persist else result
-    except ValueError as error:
+        return persist_result(result, scan) if persist else result
+    except (ValueError, RasterioError, OSError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error

@@ -17,16 +17,15 @@ python -m venv .venv
 .venv/Scripts/activate
 pip install -r requirements.txt
 uvicorn main:app --host 127.0.0.1 --port 8001
-python -m unittest test_processing.py
+python -m unittest discover -p 'test_*.py' -v
 ```
 
 ## Production
 
-Build `Dockerfile` and place the service on the private application network. Set `RASTER_SERVICE_URL=http://raster:8001` in the Next.js runtime. Do not expose the service publicly unless authentication and abuse controls are added.
+Build `Dockerfile` and place the service on the private application network. Set `RASTER_SERVICE_URL=http://raster:8001` in the Next.js runtime. Configure `RASTER_SCANNER_URL` as a private HTTP(S) multipart endpoint receiving one `file` part and returning JSON `status` of `clean`, `rejected` or `pending`. Missing configuration, scanner errors and unknown responses remain pending; only explicit `clean` permits publication. Do not expose either service publicly without authentication and abuse controls.
 
 ## Limitations
 
 - This foundation computes statistics and can persist the derived result JSON to `RASTER_ARTIFACT_DIR` (default `/artifacts`); the Next API records the artifact reference and lineage in `RasterAsset`.
 - Categorical rasters should use nearest-neighbour reprojection.
-- NetCDF/Zarr ingestion requires a separate reviewed adapter.
-- Scientific validation remains the responsibility of the analytical method that consumes these statistics.
+- NetCDF/Zarr dataset statistics are supported through the dataset processing path; scientific validation remains the responsibility of the consuming analytical method.

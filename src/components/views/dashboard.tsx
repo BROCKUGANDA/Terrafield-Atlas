@@ -15,6 +15,7 @@ import { useToast } from '@/hooks/use-toast';
 import { SectionHeader, StatusPill, TelemetryStat, HudPanel, CoordReadout } from '@/components/ui-mc/kit';
 import { QueryState, FaultPanel, EmptyState, LoadingChip } from '@/components/system/query-state';
 import { SkeletonPanel, SkeletonRows, StatSkeletonRow, SweepLoader } from '@/components/system/skeletons';
+import { CapabilityGate } from '@/components/system/capability-gate';
 import { Download, MapPin, Database, Loader2, Activity, FileDown } from 'lucide-react';
 
 const EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -219,6 +220,7 @@ export function DashboardView() {
             provenance. Runs ~10–30 s.
           </p>
           <div className="flex flex-wrap items-center gap-3">
+            <CapabilityGate capability="canRunAnalysis">
             <Button
               onClick={() => ingest.mutate()}
               disabled={ingest.isPending}
@@ -234,6 +236,7 @@ export function DashboardView() {
                 'Ingest 12-year record'
               )}
             </Button>
+            </CapabilityGate>
             {!ingest.isPending && !ingest.isError && (
               <span className="font-mono text-[10px] uppercase tracking-wide-mc text-faint">
                 power · daily · provenance logged
@@ -356,6 +359,7 @@ export function DashboardView() {
                 hint="No observations stored for this location yet — run the ingestion above, then head to Environmental Analysis to detect trends."
                 action={
                   <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                    <CapabilityGate capability="canRunAnalysis">
                     <Button
                       onClick={() => ingest.mutate()}
                       disabled={ingest.isPending}
@@ -370,6 +374,7 @@ export function DashboardView() {
                         'Ingest POWER record'
                       )}
                     </Button>
+                    </CapabilityGate>
                     <Button
                       variant="outline"
                       onClick={() => setView('analysis')}

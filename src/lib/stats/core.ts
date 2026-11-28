@@ -10,7 +10,9 @@
  *   implementation (CRAN modifiedmk::mmkh).
  * - Hirsch, Slack & Smith (1982) / Hirsch & Slack (1984): seasonal
  *   Mann-Kendall (per-season S, summed variance under inter-season
- *   independence).
+ *   independence). Serial correlation is diagnosed from detrended ranks
+ *   paired at an actual one-year lag; no inexact seasonal Hamed-Rao
+ *   variance correction is applied.
  * - Sen (1968) / Gilbert (1987): Theil-Sen slope with rank-based CI.
  */
 
@@ -189,16 +191,30 @@ function rank(values: number[]): number[] {
   return r;
 }
 
-/** Theil-Sen slope: median of pairwise slopes (time index as x). */
-export function theilSenSlope(values: number[]): number {
+function timeCoordinates(values: number[], years?: number[]): number[] {
+  const times = years ?? values.map((_, i) => i + 1);
+  if (times.length !== values.length) throw new Error('values and years must have equal length');
+  for (let i = 0; i < times.length; i++) {
+    if (!Number.isFinite(times[i])) throw new Error('years must be finite');
+    if (i > 0 && times[i] <= times[i - 1]) throw new Error('years must be strictly increasing');
+  }
+  return times;
+}
+
+function pairwiseSlopes(values: number[], years?: number[]): number[] {
+  const times = timeCoordinates(values, years);
   const slopes: number[] = [];
   for (let i = 0; i < values.length - 1; i++) {
     for (let j = i + 1; j < values.length; j++) {
-      slopes.push((values[j] - values[i]) / (j - i));
+      slopes.push((values[j] - values[i]) / (times[j] - times[i]));
     }
   }
-  slopes.sort((a, b) => a - b);
-  return medianSorted(slopes);
+  return slopes;
+}
+
+/** Theil-Sen slope per elapsed time unit (array index only when years are omitted). */
+export function theilSenSlope(values: number[], years?: number[]): number {
+  return medianSorted(pairwiseSlopes(values, years));
 }
 
 function medianSorted(arr: number[]): number {
@@ -211,21 +227,16 @@ function medianSorted(arr: number[]): number {
 /**
  * Theil-Sen slope confidence interval via the Sen (1968)/Gilbert (1987)
  * rank method on the sorted pairwise slopes:
- *   Cα = z_{1−α/2} · sqrt(Var(S));  M1 = (N − Cα)/2; M2 = (N + Cα)/2
+ *   Cα = z_{1−α/2} · sqrt(Var(S));  M1 = (N − Cα)/2;  M2 = (N + Cα)/2
  * bounds interpolate the sorted slope list at ranks M1 and M2.
  */
 export function theilSenConfidence(
   values: number[],
   varS: number,
   ci = 0.95,
+  years?: number[],
 ): { lower: number; upper: number } {
-  const slopes: number[] = [];
-  for (let i = 0; i < values.length - 1; i++) {
-    for (let j = i + 1; j < values.length; j++) {
-      slopes.push((values[j] - values[i]) / (j - i));
-    }
-  }
-  slopes.sort((a, b) => a - b);
+  const slopes = pairwiseSlopes(values, years).sort((a, b) => a - b);
   const N = slopes.length;
   const C = normalInv(1 - (1 - ci) / 2) * Math.sqrt(Math.max(varS, 0));
   const M1 = Math.max(0, (N - C) / 2);
@@ -243,9 +254,10 @@ export function theilSenConfidence(
 
 /**
  * Seasonal Mann-Kendall (Hirsch et al. 1982; Hirsch & Slack 1984).
- * `seriesBySeason`: for each season (calendar month), the values in
- * chronological order. Direction/Z from summed S and summed variance;
- * slope = median of pooled within-season pairwise slopes (units per step).
+ * Values and actual years are supplied for each calendar season. Pairwise
+ * slopes use elapsed years, and the rank diagnostic pairs only observations
+ * exactly one year apart. Inference retains the independence-assumed
+ * seasonal variance: there is no exact seasonal Hamed-Rao correction here.
  */
 export interface SeasonalMkResult {
   n: number;
@@ -255,38 +267,91 @@ export interface SeasonalMkResult {
   Z: number;
   pValue: number;
   tau: number;
-  slopePerStep: number;
+  slopePerYear: number;
   slopeCi: { lower: number; upper: number };
   perSeasonN: number[];
-  lag1RhoDeseasonalized: number;
+  /** Pair-count-weighted lag-1 ACF of detrended within-season ranks. */
+  lag1RhoRanks: number | null;
+  lag1PairCount: number;
+}
+
+function seasonalRankLag1(
+  seriesBySeason: number[][],
+  yearsBySeason: number[][],
+  slopesBySeason: number[][],
+): { rho: number | null; pairs: number } {
+  let weightedRho = 0;
+  let totalPairs = 0;
+  for (let s = 0; s < seriesBySeason.length; s++) {
+    const values = seriesBySeason[s];
+    const years = yearsBySeason[s];
+    if (values.length < 2) continue;
+    const slope = medianSorted(slopesBySeason[s]);
+    const residuals = values.map((v, i) => v - slope * (years[i] - years[0]));
+    const ranks = rank(residuals);
+    const mean = ranks.reduce((a, b) => a + b, 0) / ranks.length;
+    const centered = ranks.map((r) => r - mean);
+    const denominator = centered.reduce((a, b) => a + b * b, 0);
+    if (denominator === 0) continue;
+    const indexByYear = new Map(years.map((year, i) => [year, i]));
+    let numerator = 0;
+    let pairs = 0;
+    for (let i = 0; i < years.length; i++) {
+      const next = indexByYear.get(years[i] + 1);
+      if (next === undefined) continue;
+      numerator += centered[i] * centered[next];
+      pairs++;
+    }
+    if (pairs === 0) continue;
+    weightedRho += (numerator / denominator) * pairs;
+    totalPairs += pairs;
+  }
+  return { rho: totalPairs ? weightedRho / totalPairs : null, pairs: totalPairs };
 }
 
 export function seasonalMannKendall(
   seriesBySeason: number[][],
+  yearsBySeason: number[][],
   ci = 0.95,
 ): SeasonalMkResult {
   const seasons = seriesBySeason.length;
   if (seasons < 2) throw new Error('seasonal MK needs ≥ 2 seasons');
+  if (yearsBySeason.length !== seasons) throw new Error('each season needs a matching years array');
   let S = 0;
   let varS = 0;
   let n = 0;
-  let allSlopes: number[] = [];
+  const allSlopes: number[] = [];
+  const slopesBySeason: number[][] = [];
   const perSeasonN: number[] = [];
-  for (const vals of seriesBySeason) {
-    const x = vals.filter((v) => Number.isFinite(v));
+  const cleanSeries: number[][] = [];
+  const cleanYears: number[][] = [];
+  for (let s = 0; s < seasons; s++) {
+    const years = yearsBySeason[s];
+    if (years.length !== seriesBySeason[s].length) throw new Error('each season needs matching values and years');
+    const paired = seriesBySeason[s]
+      .map((value, i) => ({ value, year: years[i] }))
+      .filter(({ value, year }) => Number.isFinite(value) && Number.isFinite(year));
+    const x = paired.map(({ value }) => value);
+    const xYears = paired.map(({ year }) => year);
+    const seasonSlopes = pairwiseSlopes(x, xYears);
+    cleanSeries.push(x);
+    cleanYears.push(xYears);
+    slopesBySeason.push(seasonSlopes);
     perSeasonN.push(x.length);
-    if (x.length < 2) continue;
     n += x.length;
+    if (x.length < 2) continue;
     for (let i = 0; i < x.length - 1; i++) {
-      for (let j = i + 1; j < x.length; j++) {
-        S += Math.sign(x[j] - x[i]);
-        allSlopes.push((x[j] - x[i]) / (j - i));
-      }
+      for (let j = i + 1; j < x.length; j++) S += Math.sign(x[j] - x[i]);
     }
+    allSlopes.push(...seasonSlopes);
     varS += tieCorrectedVariance(x);
   }
   if (n < 3) throw new Error('insufficient data for seasonal MK');
-  // All-constant series (perfect ties): S = 0 and Var = 0 → no trend, by definition.
+  allSlopes.sort((a, b) => a - b);
+  const slopePerYear = allSlopes.length ? medianSorted(allSlopes) : 0;
+  const rankDiagnostic = seasonalRankLag1(cleanSeries, cleanYears, slopesBySeason);
+
+  // All-constant series (perfect ties): S = 0 and Var = 0 → no trend.
   if (varS <= 0) {
     return {
       n,
@@ -296,17 +361,15 @@ export function seasonalMannKendall(
       Z: 0,
       pValue: 1,
       tau: 0,
-      slopePerStep: allSlopes.length ? medianSorted(allSlopes) : 0,
-      slopeCi: { lower: 0, upper: 0 },
+      slopePerYear,
+      slopeCi: { lower: slopePerYear, upper: slopePerYear },
       perSeasonN,
-      lag1RhoDeseasonalized: 0,
+      lag1RhoRanks: rankDiagnostic.rho,
+      lag1PairCount: rankDiagnostic.pairs,
     };
   }
-  allSlopes = allSlopes.filter((s) => Number.isFinite(s)).sort((a, b) => a - b);
 
-  const slopePerStep = medianSorted(allSlopes);
-
-  // Sen CI on pooled within-season slopes with the summed Var(S)
+  // Sen CI on pooled within-season elapsed-year slopes with summed Var(S).
   const N = allSlopes.length;
   const C = normalInv(1 - (1 - ci) / 2) * Math.sqrt(varS);
   const at = (rankPos: number): number => {
@@ -324,24 +387,8 @@ export function seasonalMannKendall(
   else if (S > 0) Z = (S - 1) / Math.sqrt(varS);
   else Z = (S + 1) / Math.sqrt(varS);
 
-  // Diagnostic: lag-1 autocorrelation of deseasonalized monthly series
-  const climatology = seriesBySeason.map((vals) => {
-    const x = vals.filter((v) => Number.isFinite(v));
-    return x.length ? x.reduce((a, b) => a + b, 0) / x.length : 0;
-  });
-  const deseasonalized: number[] = [];
-  seriesBySeason.forEach((vals, s) => {
-    const x = vals.filter((v) => Number.isFinite(v));
-    for (const v of x) deseasonalized.push(v - climatology[s]);
-  });
-  const lag1Rho = deseasonalized.length > 3
-    ? acfOfRanks(deseasonalized.map((v) => v), 1)[0]
-    : 0;
-
-  // Seasonal Kendall tau: S / (0.5 · m · (m−1) · p), m = obs per season, p = seasons
-  const m = n / seasons;
-  const tauDenominator = 0.5 * m * (m - 1) * seasons;
-
+  // Unequal season lengths use the exact number of within-season pairs.
+  const tauDenominator = perSeasonN.reduce((sum, count) => sum + (count * (count - 1)) / 2, 0);
   return {
     n,
     seasons,
@@ -350,10 +397,11 @@ export function seasonalMannKendall(
     Z,
     pValue: 2 * (1 - normalCdf(Math.abs(Z))),
     tau: tauDenominator > 0 ? S / tauDenominator : 0,
-    slopePerStep,
+    slopePerYear,
     slopeCi,
     perSeasonN,
-    lag1RhoDeseasonalized: lag1Rho,
+    lag1RhoRanks: rankDiagnostic.rho,
+    lag1PairCount: rankDiagnostic.pairs,
   };
 }
 

@@ -4,6 +4,7 @@ import { fetchPinnedPublicUrl } from '@/lib/network-safety';
 import { signWebhookV1, webhookTimestamp } from '@/lib/fires/digest-exit-webhook';
 
 const MAX_ATTEMPTS = 5;
+const WEBHOOK_CLAIM_TTL_MS = 120_000;
 
 function organizationFromPayload(raw: string): string | null {
   try {
@@ -54,25 +55,54 @@ export async function enqueueWebhookDeliveries(limit = 100): Promise<number> {
 
 /** Deliver due webhook records with bounded timeouts and durable retry state. */
 export async function dispatchPendingWebhooks(limit = 20, fetcher: typeof fetchPinnedPublicUrl = fetchPinnedPublicUrl): Promise<{ delivered: number; failed: number; retried: number }> {
+  const now = new Date();
   const due = await db.webhookDelivery.findMany({
     where: {
       attempts: { lt: MAX_ATTEMPTS },
-      OR: [
-        { status: 'pending', OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: new Date() } }] },
-        { status: 'failed', nextAttemptAt: { not: null, lte: new Date() } },
+      AND: [
+        { OR: [
+          { status: 'pending', OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] },
+          { status: 'failed', nextAttemptAt: { not: null, lte: now } },
+        ] },
+        { OR: [{ claimExpiresAt: null }, { claimExpiresAt: { lte: now } }] },
       ],
     },
     orderBy: { createdAt: 'asc' },
     take: limit,
-    include: { endpoint: true },
+    select: { id: true },
   });
   let delivered = 0;
   let failed = 0;
   let retried = 0;
-  for (const delivery of due) {
+  for (const candidate of due) {
+    const claimTime = new Date();
+    const holder = `webhook:${process.pid}:${crypto.randomUUID()}`;
+    const claimExpiresAt = new Date(claimTime.getTime() + WEBHOOK_CLAIM_TTL_MS);
+    const claimed = await db.webhookDelivery.updateMany({
+      where: {
+        id: candidate.id,
+        attempts: { lt: MAX_ATTEMPTS },
+        AND: [
+          { OR: [
+            { status: 'pending', OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: claimTime } }] },
+            { status: 'failed', nextAttemptAt: { not: null, lte: claimTime } },
+          ] },
+          { OR: [{ claimExpiresAt: null }, { claimExpiresAt: { lte: claimTime } }] },
+        ],
+      },
+      data: { claimHolder: holder, claimExpiresAt },
+    });
+    if (claimed.count !== 1) continue;
+    const delivery = await db.webhookDelivery.findUnique({ where: { id: candidate.id }, include: { endpoint: true } });
+    if (!delivery || delivery.claimHolder !== holder) continue;
+    const owned = { id: delivery.id, claimHolder: holder };
+
     if (delivery.endpoint.status !== 'active') {
-      await db.webhookDelivery.update({ where: { id: delivery.id }, data: { status: 'failed', lastError: 'endpoint disabled' } });
-      failed += 1;
+      const updated = await db.webhookDelivery.updateMany({
+        where: owned,
+        data: { status: 'failed', lastError: 'endpoint disabled', nextAttemptAt: null, claimHolder: null, claimExpiresAt: null },
+      });
+      if (updated.count === 1) failed += 1;
       continue;
     }
     try {
@@ -83,6 +113,7 @@ export async function dispatchPendingWebhooks(limit = 20, fetcher: typeof fetchP
         method: 'POST',
         headers: {
           'content-type': 'application/json',
+          'idempotency-key': delivery.eventId,
           'x-terrafield-event-id': delivery.eventId,
           'x-terrafield-topic': delivery.eventType,
           'x-terrafield-signature': `t=${timestamp},v1=${signature}`,
@@ -94,23 +125,37 @@ export async function dispatchPendingWebhooks(limit = 20, fetcher: typeof fetchP
       });
       const attempts = delivery.attempts + 1;
       if (response.status >= 200 && response.status < 300) {
-        await db.webhookDelivery.update({ where: { id: delivery.id }, data: { status: 'delivered', attempts, deliveredAt: new Date(), lastError: null, nextAttemptAt: null } });
-        delivered += 1;
+        const updated = await db.webhookDelivery.updateMany({
+          where: owned,
+          data: { status: 'delivered', attempts, deliveredAt: new Date(), lastError: null, nextAttemptAt: null, claimHolder: null, claimExpiresAt: null },
+        });
+        if (updated.count === 1) delivered += 1;
       } else if ((response.status === 429 || response.status >= 500) && attempts < MAX_ATTEMPTS) {
         const retryAfter = Number(response.headers.get('retry-after'));
         const delay = Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter * 1000 : Math.min(2 ** attempts * 1_000, 60_000);
-        await db.webhookDelivery.update({ where: { id: delivery.id }, data: { status: 'failed', attempts, lastError: `HTTP ${response.status}`, nextAttemptAt: new Date(Date.now() + delay) } });
-        retried += 1;
+        const updated = await db.webhookDelivery.updateMany({
+          where: owned,
+          data: { status: 'failed', attempts, lastError: `HTTP ${response.status}`, nextAttemptAt: new Date(Date.now() + delay), claimHolder: null, claimExpiresAt: null },
+        });
+        if (updated.count === 1) retried += 1;
       } else {
-        await db.webhookDelivery.update({ where: { id: delivery.id }, data: { status: 'failed', attempts, lastError: `HTTP ${response.status}`, nextAttemptAt: null } });
-        failed += 1;
+        const updated = await db.webhookDelivery.updateMany({
+          where: owned,
+          data: { status: 'failed', attempts, lastError: `HTTP ${response.status}`, nextAttemptAt: null, claimHolder: null, claimExpiresAt: null },
+        });
+        if (updated.count === 1) failed += 1;
       }
     } catch (error) {
       const attempts = delivery.attempts + 1;
       const message = error instanceof Error ? error.message : 'webhook delivery failed';
       const retry = attempts < MAX_ATTEMPTS;
-      await db.webhookDelivery.update({ where: { id: delivery.id }, data: { status: 'failed', attempts, lastError: message.slice(0, 500), nextAttemptAt: retry ? new Date(Date.now() + Math.min(2 ** attempts * 1_000, 60_000)) : null } });
-      if (retry) retried += 1; else failed += 1;
+      const updated = await db.webhookDelivery.updateMany({
+        where: owned,
+        data: { status: 'failed', attempts, lastError: message.slice(0, 500), nextAttemptAt: retry ? new Date(Date.now() + Math.min(2 ** attempts * 1_000, 60_000)) : null, claimHolder: null, claimExpiresAt: null },
+      });
+      if (updated.count === 1) {
+        if (retry) retried += 1; else failed += 1;
+      }
     }
   }
   return { delivered, failed, retried };

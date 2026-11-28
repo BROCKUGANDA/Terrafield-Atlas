@@ -20,7 +20,7 @@ export default function DataMethodologyPage() {
       </ContentSection>
       <ContentSection title="Statistical and agronomic methods">
         <div className="grid gap-4 md:grid-cols-2">
-          <FeatureCard index="01" title="Trend detection">Monthly aggregation with minimum valid-day rules, seasonal Mann-Kendall, Theil-Sen slope, Sen confidence interval, Hamed-Rao autocorrelation adjustment, and Benjamini-Hochberg FDR.</FeatureCard>
+          <FeatureCard index="01" title="Trend detection">Complete-year seasonal Mann-Kendall, elapsed-time Theil-Sen slope with Sen confidence interval, rank-based one-year autocorrelation diagnostic, and Benjamini-Hochberg adjusted-p significance. No exact seasonal Hamed-Rao correction is claimed.</FeatureCard>
           <FeatureCard index="02" title="Rotation comparison">Deterministic factor scoring for family sequence, nitrogen contribution, water, thermal feasibility, nutrients, diversity, soil, and staple presence. Missing inputs reduce confidence rather than becoming zero.</FeatureCard>
           <FeatureCard index="03" title="Fire intelligence">Coverage-aware counts from real VIIRS detections. Archive gaps are no-data, not zero. Hotspots are thermal anomalies, not confirmed fires.</FeatureCard>
           <FeatureCard index="04" title="Provenance & reproducibility">Source product versions, retrieval timestamps, processing history, method versions, configuration, and evidence references are retained with significant outputs.</FeatureCard>
@@ -36,6 +36,7 @@ export default function DataMethodologyPage() {
           <li>Market intelligence remains disabled until approved feeds are integrated.</li>
           <li>Forecasts require validation metrics and are not presented as observations.</li>
           <li>No scientific certification, regulatory approval, or NASA endorsement is claimed.</li>
+          <li>Positive serial correlation can make seasonal trend p-values and confidence intervals too liberal; no exact seasonal Hamed-Rao correction is implemented.</li>
         </ul>
         <Link href="/#view=sources" className="mt-8 inline-flex min-h-11 items-center border border-edge px-5 font-mono text-xs uppercase tracking-wide-mc text-dim hover:text-ink">Open the data catalogue</Link>
       </ContentSection>

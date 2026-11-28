@@ -2,32 +2,32 @@
   "artifact": null,
   "commit": null,
   "artifactSha256": null,
-  "baseUrl": "http://127.0.0.1:13000",
-  "startedAt": "2026-11-25T11:06:20.252Z",
+  "baseUrl": "http://127.0.0.1:3000",
+  "startedAt": "2026-11-28T14:19:04.351Z",
   "browsers": [
     {
       "name": "Edge",
       "viewports": 6,
-      "modules": 15,
-      "passed": 90,
+      "modules": 22,
+      "passed": 132,
       "failed": 0
     },
     {
       "name": "Firefox",
       "viewports": 6,
-      "modules": 15,
-      "passed": 90,
+      "modules": 22,
+      "passed": 132,
       "failed": 0
     },
     {
       "name": "WebKit",
       "viewports": 6,
-      "modules": 15,
-      "passed": 90,
+      "modules": 22,
+      "passed": 132,
       "failed": 0
     }
   ],
-  "assertions": 1152,
+  "assertions": 1656,
   "failures": [],
   "skipped": [
     {
@@ -39,6 +39,6 @@
       "reason": "not certified; controlled degradation is tested separately"
     }
   ],
-  "finishedAt": "2026-11-25T11:09:58.328Z",
+  "finishedAt": "2026-11-28T14:25:12.307Z",
   "status": "passed"
 }

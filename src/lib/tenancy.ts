@@ -26,6 +26,20 @@ export const PERMISSIONS = [
   'farm.write',
   'analysis.run',
   'report.create',
+  'community.read',
+  'community.write',
+  'community.review',
+  'response.read',
+  'response.write',
+  'response.approve',
+  'hazard.review',
+  'food.read',
+  'food.write',
+  'water.read',
+  'water.write',
+  'ecosystem.write',
+  'impact.read',
+  'sync.write',
   'data.export',
   'api_key.manage',
   'webhook.manage',
@@ -34,14 +48,26 @@ export const PERMISSIONS = [
 
 export type Permission = (typeof PERMISSIONS)[number];
 
+const ALL_NON_PLATFORM_PERMISSIONS = PERMISSIONS.filter((permission) => permission !== 'platform.admin');
+
 const ROLE_PERMISSIONS: Record<OrganizationRole, readonly Permission[]> = {
-  owner: [...PERMISSIONS.filter((permission) => permission !== 'platform.admin')],
-  admin: ['org.read', 'org.manage', 'member.manage', 'farm.read', 'farm.write', 'analysis.run', 'report.create', 'data.export', 'api_key.manage', 'webhook.manage'],
-  analyst: ['org.read', 'farm.read', 'analysis.run', 'report.create', 'data.export'],
-  agronomist: ['org.read', 'farm.read', 'farm.write', 'analysis.run', 'report.create'],
-  researcher: ['org.read', 'farm.read', 'analysis.run', 'data.export'],
-  field_officer: ['org.read', 'farm.read', 'farm.write'],
-  viewer: ['org.read', 'farm.read'],
+  owner: ALL_NON_PLATFORM_PERMISSIONS,
+  admin: ALL_NON_PLATFORM_PERMISSIONS,
+  analyst: [
+    'org.read', 'farm.read', 'analysis.run', 'report.create', 'data.export',
+    'community.read', 'response.read', 'response.approve',
+    'hazard.review', 'food.read', 'food.write', 'water.read', 'water.write', 'impact.read',
+  ],
+  agronomist: [
+    'org.read', 'farm.read', 'farm.write', 'analysis.run', 'report.create',
+    'community.read', 'community.write', 'food.read', 'food.write', 'water.read', 'water.write',
+  ],
+  researcher: [
+    'org.read', 'farm.read', 'analysis.run', 'data.export',
+    'community.read', 'response.read', 'food.read', 'water.read', 'impact.read',
+  ],
+  field_officer: ['org.read', 'farm.read', 'farm.write', 'community.read', 'community.write', 'response.read', 'response.write'],
+  viewer: ['org.read', 'farm.read', 'community.read', 'response.read', 'food.read', 'water.read', 'impact.read'],
   api_service: ['org.read', 'farm.read', 'analysis.run'],
 };
 
@@ -56,6 +82,9 @@ export interface TenantContext {
 
 const PERSONAL_PERMISSIONS: readonly Permission[] = [
   'farm.read', 'farm.write', 'analysis.run', 'report.create', 'data.export', 'api_key.manage', 'billing.manage',
+  'community.read', 'community.write', 'response.read', 'response.write',
+  'hazard.review', 'food.read', 'food.write', 'water.read', 'water.write',
+  'ecosystem.write', 'impact.read', 'sync.write',
 ];
 
 export function isOrganizationRole(value: string): value is OrganizationRole {

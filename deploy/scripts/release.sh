@@ -11,6 +11,18 @@ COMPOSE_FILES="${COMPOSE_FILES:-compose.yaml}"
 [ -s "$IMAGE_TAR" ] || { echo "image artifact is missing or empty" >&2; exit 2; }
 [ -f .env ] || { echo "deployment .env is required" >&2; exit 2; }
 
+# Keep the owner URL in .env and generate the restricted request-scoped URL
+# atomically. Compose uses the explicit tenant mapping; the generated file also
+# supports host runtimes and lets operators verify the role before restart.
+umask 077
+TENANT_TMP="$(mktemp .env.tenant.XXXXXX)"
+trap 'rm -f "$TENANT_TMP"' EXIT HUP INT TERM
+awk '{ if ($0 ~ /^TENANT_DATABASE_URL=/) next; if ($0 ~ /^DATABASE_URL=/) { v = substr($0, 14); sep = index(v, "?") ? "&" : "?"; print "TENANT_DATABASE_URL=" v sep "options=-c%20role%3Dterrafield_app" } else print }' .env > "$TENANT_TMP"
+[ "$(grep -c '^DATABASE_URL=' .env)" -eq 1 ] || { echo 'deployment .env must contain exactly one DATABASE_URL' >&2; exit 2; }
+grep -q '^TENANT_DATABASE_URL=.*options=-c%20role%3Dterrafield_app' "$TENANT_TMP" || { echo 'tenant database URL generation failed' >&2; exit 2; }
+mv "$TENANT_TMP" .env.tenant
+trap - EXIT HUP INT TERM
+
 BACKUP="$(./deploy/backup.sh)"
 PREVIOUS_IMAGE="$(docker inspect --format '{{.Image}}' terrafield-atlas-web-1 2>/dev/null || true)"
 echo "pre-release backup: $BACKUP"

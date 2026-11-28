@@ -14,6 +14,7 @@ import { Kicker, SectionHeader, CoordReadout } from '@/components/ui-mc/kit';
 import { EmptyState, FaultPanel } from '@/components/system/query-state';
 import { SweepLoader } from '@/components/system/skeletons';
 import { FileText, Printer, AlertTriangle, Braces, FileDown } from 'lucide-react';
+import { CapabilityGate } from '@/components/system/capability-gate';
 import { cn } from '@/lib/utils';
 
 /** Staggered section entrance (y:12→0, 0.35s, ~60ms stagger, once). */
@@ -49,12 +50,13 @@ export function ReportsView() {
     onSuccess: ({ submittedContext, data }) => {
       if (!isRequestContextCurrent(submittedContext, contextRef.current)) return;
       setReportState({ farmId: submittedContext.farmId, data });
-      toast({ title: 'Report compiled', description: `${data.trendAnalyses.length} trend analyses · ${data.rotationScenarios.length} scenarios · ${data.provenance.length} provenance records.` });
+      const provenanceSummary = data.provenanceUnavailable ? 'provider ledger unavailable' : `${data.provenance.length} provenance records`;
+      toast({ title: 'Report compiled', description: `${data.trendAnalyses.length} trend analyses · ${data.rotationScenarios.length} scenarios · ${provenanceSummary}.` });
       logEvent({
         severity: 'success',
         category: 'REPORT',
         title: 'Field report compiled',
-        detail: `“${data.farm.name}” — ${data.environmentalRecord.observationCount.toLocaleString()} stored observations, ${data.trendAnalyses.length} trend analyses, ${data.rotationScenarios.length} rotation scenarios, ${data.provenance.length} provenance records. Compiled from stored real data only.`,
+        detail: `“${data.farm.name}” — ${data.environmentalRecord.observationCount.toLocaleString()} stored observations, ${data.trendAnalyses.length} trend analyses, ${data.rotationScenarios.length} rotation scenarios, ${data.provenanceUnavailable ? 'provider ledger unavailable' : `${data.provenance.length} provenance records`}. Compiled from stored real data only.`,
         view: 'reports',
       });
     },
@@ -96,9 +98,14 @@ export function ReportsView() {
           label="Field reports"
           hint="Reports are compiled per farm from stored evidence."
           action={
-            <Button variant="outline" size="sm" className={cn('mt-2 uppercase', MONO_BTN)} onClick={() => setView('farm')}>
-              <FileText className="h-3.5 w-3.5" aria-hidden /> Set up a farm first
-            </Button>
+            <div className="mt-2 grid gap-2">
+              <p className="text-[11px] text-faint">Choose a public farm from the Active farm selector to compile a read-only report.</p>
+              <CapabilityGate capability="authenticated">
+                <Button variant="outline" size="sm" className={cn('w-fit uppercase', MONO_BTN)} onClick={() => setView('farm')}>
+                  <FileText className="h-3.5 w-3.5" aria-hidden /> Set up a private farm
+                </Button>
+              </CapabilityGate>
+            </div>
           }
         />
       </div>
@@ -128,9 +135,11 @@ export function ReportsView() {
                   <Button variant="outline" onClick={() => window.print()} className={cn('uppercase', MONO_BTN)}>
                     <Printer className="h-3.5 w-3.5" aria-hidden /> Print / save as PDF
                   </Button>
-                  <Button variant="outline" onClick={() => generate.mutate(true)} disabled={generate.isPending} className={cn('uppercase', MONO_BTN)}>
-                    <FileText className="h-3.5 w-3.5" aria-hidden /> Persist snapshot
-                  </Button>
+                  <CapabilityGate capability="canPersistReports">
+                    <Button variant="outline" onClick={() => generate.mutate(true)} disabled={generate.isPending} className={cn('uppercase', MONO_BTN)}>
+                      <FileText className="h-3.5 w-3.5" aria-hidden /> Persist snapshot
+                    </Button>
+                  </CapabilityGate>
                   {report.reportId && (
                     <>
                       <Button variant="outline" onClick={() => { const link = document.createElement('a'); link.href = `/api/v1/reports/${report.reportId}/pdf`; link.download = `terrafield-report-${report.reportId}.pdf`; link.click(); }} className={cn('uppercase', MONO_BTN)}>
@@ -296,28 +305,36 @@ export function ReportsView() {
 
                 {/* 5 · Provenance */}
                 <DocSection index="05" title="Provenance (most recent provider requests)">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-[10px]">
-                      <thead>
-                        <tr className="border-b border-edge text-left print:border-neutral-300">
-                          <th className="py-1 pr-2 font-mono text-[9px] font-semibold uppercase tracking-wide-mc text-faint">Provider</th>
-                          <th className="py-1 pr-2 font-mono text-[9px] font-semibold uppercase tracking-wide-mc text-faint">Operation</th>
-                          <th className="py-1 pr-2 font-mono text-[9px] font-semibold uppercase tracking-wide-mc text-faint">Status</th>
-                          <th className="py-1 font-mono text-[9px] font-semibold uppercase tracking-wide-mc text-faint">Retrieved (UTC)</th>
-                        </tr>
-                      </thead>
-                      <tbody className="text-dim print:text-neutral-700">
-                        {report.provenance.map((p, i) => (
-                          <tr key={i} className="border-b border-edge/60 print:border-neutral-200">
-                            <td className="py-1 pr-2">{p.provider}</td>
-                            <td className="telemetry py-1 pr-2">{p.operation}</td>
-                            <td className={`telemetry py-1 pr-2 ${p.ok ? 'text-signal' : 'text-crit'}`}>{p.status} {p.ok ? '✓' : '✗'}</td>
-                            <td className="telemetry py-1">{new Date(p.retrievedAt).toISOString().slice(0, 19).replace('T', ' ')}</td>
+                  {report.provenanceUnavailable ? (
+                    <div className="rounded-sm border border-caution/30 bg-caution/5 p-3 text-xs leading-relaxed text-dim print:border-neutral-300 print:bg-neutral-50">
+                      <p className="font-medium text-caution print:text-neutral-900">Provider-request provenance unavailable</p>
+                      <p className="mt-1">{report.provenanceUnavailable.reason}</p>
+                      <p className="mt-1 text-faint print:text-neutral-600">{report.provenanceNote}</p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-[10px]">
+                        <thead>
+                          <tr className="border-b border-edge text-left print:border-neutral-300">
+                            <th className="py-1 pr-2 font-mono text-[9px] font-semibold uppercase tracking-wide-mc text-faint">Provider</th>
+                            <th className="py-1 pr-2 font-mono text-[9px] font-semibold uppercase tracking-wide-mc text-faint">Operation</th>
+                            <th className="py-1 pr-2 font-mono text-[9px] font-semibold uppercase tracking-wide-mc text-faint">Status</th>
+                            <th className="py-1 font-mono text-[9px] font-semibold uppercase tracking-wide-mc text-faint">Retrieved (UTC)</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="text-dim print:text-neutral-700">
+                          {report.provenance.map((p) => (
+                            <tr key={p.id} className="border-b border-edge/60 print:border-neutral-200">
+                              <td className="py-1 pr-2">{p.provider}</td>
+                              <td className="telemetry py-1 pr-2">{p.operation}</td>
+                              <td className={`telemetry py-1 pr-2 ${p.ok ? 'text-signal' : 'text-crit'}`}>{p.status} {p.ok ? '✓' : '✗'}</td>
+                              <td className="telemetry py-1">{new Date(p.retrievedAt).toISOString().slice(0, 19).replace('T', ' ')}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </DocSection>
 
                 {/* 6 · Methodology */}

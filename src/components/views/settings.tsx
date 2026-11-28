@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { SectionHeader, StatusPill, TelemetryStat, HudPanel } from '@/components/ui-mc/kit';
 import { QueryState } from '@/components/system/query-state';
+import { CapabilityGate } from '@/components/system/capability-gate';
 import { SkeletonPanel, StatSkeletonRow } from '@/components/system/skeletons';
 import { Settings, Activity, Clock, Database, Zap, RefreshCw, ServerCog, ShieldAlert, FileDown, Compass, RadioTower } from 'lucide-react';
 import { useTourStore } from '@/components/state/tour-store';
@@ -375,17 +376,19 @@ export function SettingsView() {
                   <h3 className="font-display text-sm font-bold uppercase tracking-wide-mc text-ink">Operations</h3>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button variant="outline" size="sm" className={cn('h-8 uppercase', MONO_BTN)} onClick={() => invalidate.mutate()} disabled={invalidate.isPending}>
-                    {invalidate.isPending ? (
-                      <>
-                        <span className="anim-blink h-1.5 w-1.5 rounded-full bg-caution" aria-hidden /> Invalidating…
-                      </>
-                    ) : (
-                      <>
-                        <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Invalidate response cache
-                      </>
-                    )}
-                  </Button>
+                  <CapabilityGate capability="canInvalidateCache">
+                    <Button variant="outline" size="sm" className={cn('h-8 uppercase', MONO_BTN)} onClick={() => invalidate.mutate()} disabled={invalidate.isPending}>
+                      {invalidate.isPending ? (
+                        <>
+                          <span className="anim-blink h-1.5 w-1.5 rounded-full bg-caution" aria-hidden /> Invalidating…
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Invalidate response cache
+                        </>
+                      )}
+                    </Button>
+                  </CapabilityGate>
                   <Button variant="outline" size="sm" className={cn('h-8 uppercase', MONO_BTN)} onClick={() => queryClient.invalidateQueries()}>
                     <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Refresh all dashboard data
                   </Button>

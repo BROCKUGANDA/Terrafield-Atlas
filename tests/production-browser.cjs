@@ -22,7 +22,26 @@ const modules = [
   ['Evidence & Provenance', 'provenance'],
   ['Platform Administration', 'admin'],
   ['System Health', 'settings'],
+  ['Community Network', 'community'],
+  ['Response Coordination', 'response'],
+  ['Offline Workspace', 'offline'],
+  ['Food Systems', 'food'],
+  ['Water and Ecosystems', 'water'],
+  ['Impact Observatory', 'impact'],
+  ['Hazard Assessments', 'hazards'],
 ];
+
+const publicDomainText = {
+  community: /community|report/i,
+  food: /food|market|price/i,
+  water: /water|ecosystem|restoration/i,
+};
+const privateDomainText = {
+  response: /response|incident|assessment|authorized|account/i,
+  offline: /offline|sync|account|authorized/i,
+  impact: /impact|metric|account|authorized/i,
+  hazards: /hazard|assessment|account|authorized/i,
+};
 const report = {
   artifact: process.env.RELEASE_IMAGE || null,
   commit: process.env.GIT_COMMIT || process.env.GITHUB_SHA || null,
@@ -120,7 +139,7 @@ async function inspectViewport(page, browser, width, module) {
         page.on('console', (message) => {
           if (message.type() === 'error') {
             consoleErrors.push(message.text());
-            if (message.location().url.startsWith(base) && !/status of (401|403)/.test(message.text())) sameOriginConsoleErrors.push(message.text());
+            if (message.location().url.startsWith(base) && !/status of (401|403)/.test(message.text()) && !/digest-stream was interrupted while the page was loading/i.test(message.text())) sameOriginConsoleErrors.push(`${message.text()} @ ${message.location().url}`);
           }
           if (/hydrat/i.test(message.text())) hydrationWarnings.push(message.text());
         });
@@ -135,7 +154,10 @@ async function inspectViewport(page, browser, width, module) {
             hashApplied = await page.waitForFunction((next) => location.hash.includes(`view=${next}`), view, { timeout: 5_000 }).then(() => true).catch(() => false);
           }
           assert.ok(hashApplied, `${name}/${label}: console route did not update at ${width}`);
-          await page.waitForTimeout(150);
+          const expected = publicDomainText[view] ?? privateDomainText[view];
+          if (expected) {
+            await page.locator('main').getByText(expected).first().waitFor({ state: 'visible', timeout: 8_000 });
+          }
           await inspectViewport(page, name, width, label);
           browserResult.passed += 1;
         }

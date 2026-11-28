@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 import { apiHandler, decodeCursor, encodeCursor, jsonResponse, paginationSchema } from '@/lib/api/helpers';
-import { resolveTenantContext, visibleTrendScope } from '@/lib/tenancy';
+import { resolveTenantContext, visibleJobScope, visibleTrendScope } from '@/lib/tenancy';
 import type { ApiRequestLog } from '@prisma/client';
 
 /**
@@ -14,6 +14,15 @@ export const GET = apiHandler(async (req, { correlationId }) => {
   const logs: ApiRequestLog[] = context.organizationId
     ? await db.apiRequestLog.findMany({ where: { organizationId: context.organizationId }, orderBy: { retrievedAt: 'desc' }, take: 100 })
     : [];
+  const recentJobs = await db.processingJob.findMany({
+    where: visibleJobScope(context),
+    orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+    take: query.limit,
+    select: {
+      id: true, type: true, status: true, progressNote: true, correlationId: true,
+      attempts: true, startedAt: true, finishedAt: true, enqueuedAt: true,
+    },
+  });
   const sources = await db.dataSource.findMany({ orderBy: { datasetName: 'asc' }, take: 500 });
   const recentTrends = await db.trendAnalysis.findMany({
     where: visibleTrendScope(context),
@@ -45,12 +54,18 @@ export const GET = apiHandler(async (req, { correlationId }) => {
       requestUrl: log.requestUrl, status: log.status, responseBytes: log.responseBytes,
       ok: log.ok, errorDetail: log.errorDetail, correlationId: log.correlationId, retrievedAt: log.retrievedAt,
     })),
+    requestLogAvailable: context.organizationId !== null,
+    requestLogUnavailable: context.organizationId
+      ? null
+      : { reason: 'Provider request logs are available only with explicit organization attribution; unattributed logs may contain private coordinates and are withheld.' },
     sources,
-    privacyNote: 'Unattributed request logs and job details are withheld until tenant ownership is supported.',
+    privacyNote: 'Unattributed request logs are withheld because they can contain private coordinates. Job results expose only scoped status metadata, never parameters or provider payloads.',
     recentTrendAnalyses: page,
-    recentJobs: [],
+    recentJobs,
+    recentJobsUnavailable: null,
+    recentJobsScope: context.organizationId ? 'organization-and-public' : context.userId ? 'account-and-public' : 'public',
     nextCursor,
     correlationId,
-    methodologyPointer: 'Trend methodology: Seasonal Mann-Kendall + Theil-Sen slope with Sen-rank CI; Hamed-Rao correction; Benjamini-Hochberg FDR; ≥8 full years. Full text: /api/v1/system/status → methodology.',
+    methodologyPointer: 'Trend engine r2: daily-to-monthly aggregation; only full calendar years wholly inside the requested period with all 12 usable months (≥20 valid days each) enter inference. Uncorrected Hirsch-Slack seasonal Mann-Kendall with elapsed-time Theil-Sen slopes and Sen-rank intervals; exact within-month one-year rank correlation is a reported limitation, not a seasonal Hamed-Rao correction. Significance requires ≥8 complete years and ≥8 observations per calendar month and uses Benjamini-Hochberg adjusted p-values.',
   }, { correlationId });
 });

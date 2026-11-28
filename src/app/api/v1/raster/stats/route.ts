@@ -1,12 +1,14 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { apiHandler, clientKey, errorResponse, jsonResponse, rateLimit, rateLimitResponse } from '@/lib/api/helpers';
 import { requirePermission, resolveTenantContext } from '@/lib/tenancy';
 import { assertEntitlement, recordUsage } from '@/lib/commercial';
 import { requireFeature } from '@/lib/feature-flags';
-import { persistRasterAsset } from '@/lib/raster-assets';
+import { parseRasterResult, persistRasterAsset } from '@/lib/raster-assets';
+import { readRasterServiceJson, readRasterUpload, RasterUploadError, type RasterUpload } from '@/lib/raster-upload';
 
 export const runtime = 'nodejs';
-const MAX_BYTES = 50 * 1024 * 1024;
+
 const querySchema = z.object({
   band: z.coerce.number().int().min(1).max(64).default(1),
   bbox: z.string().max(2_000).optional(),
@@ -33,18 +35,21 @@ export const POST = apiHandler(async (req, { correlationId }) => {
   }
   const query = querySchema.safeParse(Object.fromEntries(new URL(req.url).searchParams.entries()));
   if (!query.success) return errorResponse(400, 'VALIDATION_ERROR', 'invalid raster processing parameters', correlationId);
-  const declaredBytes = Number(req.headers.get('content-length') ?? '0');
-  if (Number.isFinite(declaredBytes) && declaredBytes > MAX_BYTES) return errorResponse(413, 'PAYLOAD_TOO_LARGE', 'upload exceeds 50 MB', correlationId);
-  let form: FormData;
-  try { form = await req.formData(); } catch { return errorResponse(400, 'INVALID_MULTIPART', 'multipart GeoTIFF upload is required', correlationId); }
-  const file = form.get('file');
-  if (!(file instanceof File)) return errorResponse(400, 'FILE_REQUIRED', 'a GeoTIFF file is required', correlationId);
-  if (file.size > MAX_BYTES) return errorResponse(413, 'PAYLOAD_TOO_LARGE', 'raster exceeds 50 MB', correlationId);
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  if (bytes[0] !== 0x49 && bytes[0] !== 0x4d) return errorResponse(400, 'INVALID_RASTER', 'file is not a classic GeoTIFF', correlationId);
+  let upload: RasterUpload;
+  try {
+    upload = await readRasterUpload(req);
+  } catch (error) {
+    if (error instanceof RasterUploadError) return errorResponse(error.status, error.code, error.message, correlationId);
+    return errorResponse(400, 'INVALID_MULTIPART', 'multipart GeoTIFF upload is required', correlationId);
+  }
+  const { bytes } = upload;
+  if (![[0x49, 0x49, 0x2a, 0x00], [0x49, 0x49, 0x2b, 0x00], [0x4d, 0x4d, 0x00, 0x2a], [0x4d, 0x4d, 0x00, 0x2b]].some((magic) => magic.every((value, index) => bytes[index] === value))) {
+    return errorResponse(400, 'INVALID_RASTER', 'file is not a classic GeoTIFF or BigTIFF', correlationId);
+  }
+  const sourceHash = createHash('sha256').update(bytes).digest('hex');
 
   const outbound = new FormData();
-  outbound.set('file', new Blob([bytes], { type: 'image/tiff' }), 'raster.tif');
+  outbound.set('file', new Blob([bytes], { type: upload.contentType }), upload.filename);
   outbound.set('band', String(query.data.band));
   if (query.data.bbox) outbound.set('bbox', query.data.bbox);
   if (query.data.target_crs) outbound.set('target_crs', query.data.target_crs);
@@ -55,13 +60,24 @@ export const POST = apiHandler(async (req, { correlationId }) => {
   const timer = setTimeout(() => controller.abort(), 60_000);
   try {
     const response = await fetch(endpoint, { method: 'POST', body: outbound, signal: controller.signal });
-    const text = await response.text();
-    if (!response.ok) return errorResponse(502, 'RASTER_PROCESSING_FAILED', 'raster processing service rejected the request', correlationId);
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status === 413) return errorResponse(413, 'PAYLOAD_TOO_LARGE', 'raster exceeds the upload limit', correlationId);
+      if (response.status === 422) return errorResponse(422, 'UPLOAD_REJECTED', 'upload was rejected by the configured malware scanner', correlationId);
+      if (response.status === 400) return errorResponse(400, 'INVALID_RASTER', 'raster validation or processing failed', correlationId);
+      return errorResponse(502, 'RASTER_PROCESSING_FAILED', 'raster processing service rejected the request', correlationId);
+    }
     let result: unknown;
-    try { result = JSON.parse(text); } catch { return errorResponse(502, 'RASTER_BAD_RESPONSE', 'raster service returned an invalid payload', correlationId); }
+    try {
+      result = await readRasterServiceJson(response);
+      const validated = parseRasterResult(result);
+      if (validated.lineage.inputSha256 !== sourceHash || validated.lineage.inputBytes !== bytes.byteLength) throw new Error('source lineage mismatch');
+    } catch {
+      return errorResponse(502, 'RASTER_BAD_RESPONSE', 'raster service returned an invalid payload', correlationId);
+    }
     if (query.data.persist) {
       try {
-        const asset = await persistRasterAsset({ context, filename: file.name || 'raster.tif', result });
+        const asset = await persistRasterAsset({ context, filename: upload.filename, result });
         result = { ...(result as Record<string, unknown>), rasterAsset: asset };
       } catch {
         return errorResponse(500, 'RASTER_ASSET_PERSIST_FAILED', 'raster result was computed but the asset record could not be stored', correlationId);

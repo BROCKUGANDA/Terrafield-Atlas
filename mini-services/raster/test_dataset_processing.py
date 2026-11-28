@@ -63,6 +63,44 @@ class DatasetProcessingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             process_dataset_bytes(buffer.getvalue(), filename="bad.zip")
 
+    def test_missing_crs_and_irregular_coordinates_are_rejected(self):
+        missing_crs = sample_dataset()
+        missing_crs.attrs.clear()
+        with self.assertRaisesRegex(ValueError, "CRS is required"):
+            process_dataset_bytes(netcdf_bytes(missing_crs), filename="sample.nc")
+
+        missing_coords = sample_dataset().drop_vars(["lat", "lon"])
+        with self.assertRaisesRegex(ValueError, "coordinate arrays are required"):
+            process_dataset_bytes(netcdf_bytes(missing_coords), filename="sample.nc")
+
+        irregular = sample_dataset()
+        irregular = irregular.assign_coords(lon=np.array([36.0, 36.1, 36.2, 36.3, 36.4, 36.5, 36.6, 37.0]))
+        with self.assertRaisesRegex(ValueError, "coordinates are not regular"):
+            process_dataset_bytes(netcdf_bytes(irregular), filename="sample.nc")
+
+    def test_invalid_geographic_range_and_nodata_are_rejected(self):
+        invalid_range = sample_dataset()
+        invalid_range = invalid_range.assign_coords(lat=np.linspace(80.5, 95.4, 8))
+        with self.assertRaisesRegex(ValueError, "outside valid"):
+            process_dataset_bytes(netcdf_bytes(invalid_range), filename="sample.nc")
+
+        invalid_nodata = sample_dataset()
+        del invalid_nodata.temperature.attrs["_FillValue"]
+        invalid_nodata.temperature.attrs["missing_value"] = "not-numeric"
+        with self.assertRaisesRegex(ValueError, "nodata/_FillValue"):
+            process_dataset_bytes(netcdf_bytes(invalid_nodata), filename="sample.nc")
+
+    def test_output_pixel_limit_is_checked_before_allocation(self):
+        with self.assertRaisesRegex(ValueError, "pixel processing limit"):
+            process_dataset_bytes(netcdf_bytes(sample_dataset()), filename="sample.nc", target_resolution=1e-12)
+
+    def test_windows_traversal_is_rejected(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("..\\escape.txt", "unsafe")
+        with self.assertRaisesRegex(ValueError, "unsafe path"):
+            process_dataset_bytes(buffer.getvalue(), filename="bad.zip")
+
 
 if __name__ == "__main__":
     unittest.main()

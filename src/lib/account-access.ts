@@ -32,7 +32,9 @@ export async function accountApiGuard(req: Request, params: Record<string, unkno
   const safeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
   const unsafeMethod = !safeMethod;
   let body: Record<string, unknown> = {};
-  if ((unsafeMethod || path === '/api/v1/reports') && path !== '/api/v1/raster/stats') {
+  // Raster routes use a streaming 50 MiB multipart parser; never clone/buffer them as JSON.
+  const multipartRaster = path === '/api/v1/raster/stats' || path === '/api/v1/raster/dataset';
+  if ((unsafeMethod || path === '/api/v1/reports') && !multipartRaster) {
     try {
       const raw: unknown = JSON.parse(await readBoundedText(req.clone()));
       if (raw && typeof raw === 'object' && !Array.isArray(raw)) body = raw as Record<string, unknown>;

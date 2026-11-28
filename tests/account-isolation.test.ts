@@ -210,6 +210,8 @@ test('owners can save soil, scenarios and comparisons and read their private rep
   expect(data.farm.id).toBe(farmA);
   expect(data.rotationScenarios.some((s: { name: string }) => s.name === 'private saved sequence')).toBe(true);
   expect(data.provenance).toEqual([]);
+  expect(data.provenanceScope).toBe('unavailable');
+  expect(data.provenanceUnavailable.reason).toContain('withheld');
   expect(report.headers.get('cache-control')).toContain('no-store');
 }, 20_000);
 
@@ -314,12 +316,21 @@ test('job detail preserves public workflows while denying foreign farm/watchlist
   }
 }, 20_000);
 
-test('provenance withholds unattributed logs/jobs and foreign trend IDs', async () => {
+test('provenance withholds unattributed logs and returns real scoped job metadata', async () => {
   await db.apiRequestLog.create({ data: { provider: 'TEST', operation: 'private', requestUrl: 'https://provider.test/private-location', status: 200, ok: true, latencyMs: 1 } });
+  const userB = await db.accountUser.findUniqueOrThrow({ where: { email: 'b@example.test' } });
+  const ownJob = await db.processingJob.create({ data: { type: 'test', ownerId: userB.id, status: 'succeeded', params: JSON.stringify({ secret: 'own-private-params' }) } });
+  const foreignJob = await db.processingJob.create({ data: { type: 'test', ownerId: userA, status: 'succeeded', params: JSON.stringify({ secret: 'foreign-private-params' }) } });
   const data = await (await provenanceRoutes.GET(request('provenance', 'GET', cookieB))).json();
   expect(data.requestLog).toEqual([]);
-  expect(data.recentJobs).toEqual([]);
+  expect(data.requestLogAvailable).toBe(false);
+  expect(data.requestLogUnavailable.reason).toContain('withheld');
+  expect(data.recentJobsScope).toBe('account-and-public');
+  expect(data.recentJobs.some((job: { id: string }) => job.id === ownJob.id)).toBe(true);
+  expect(data.recentJobs.some((job: { id: string }) => job.id === foreignJob.id)).toBe(false);
+  expect(data.recentJobs.every((job: Record<string, unknown>) => !('params' in job) && !('resultRef' in job))).toBe(true);
   expect(JSON.stringify(data)).not.toContain('private-location');
+  expect(JSON.stringify(data)).not.toContain('foreign-private-params');
 });
 
 test('verification tokens are hashed, expiring and single-use; origin is required', async () => {
@@ -423,6 +434,29 @@ test('account deletion requires the right password, origin and confirmation phra
   expect((await deleteRoutes.POST(request('account/delete', 'POST', cookie, { password, confirmation: 'DELETE' }, 'https://evil.test'))).status).toBe(403);
   expect(await db.accountUser.findUnique({ where: { id: user.id } })).not.toBeNull();
   expect(await authenticatePassword('delete-guard@example.test', password)).not.toBeNull();
+}, 30_000);
+
+test('account deletion rejects a session revoked by password reset', async () => {
+  const password = 'a long test password';
+  const user = await db.accountUser.create({ data: { email: 'delete-revoked@example.test', passwordHash: await hashPassword(password), emailVerified: new Date() } });
+  const cookie = `__Secure-next-auth.session-token=${await encode({ token: { sub: user.id }, secret: process.env.NEXTAUTH_SECRET!, maxAge: 3600 })}`;
+  await db.accountUser.update({ where: { id: user.id }, data: { sessionVersion: { increment: 1 } } });
+  const response = await deleteRoutes.POST(request('account/delete', 'POST', cookie, { password, confirmation: 'DELETE' }));
+  expect(response.status).toBe(401);
+  expect((await response.json()).error.code).toBe('AUTH_REQUIRED');
+  expect(await db.accountUser.findUnique({ where: { id: user.id } })).not.toBeNull();
+}, 30_000);
+
+test('OAuth-only account deletion reports that password step-up is unavailable', async () => {
+  const user = await db.accountUser.create({ data: {
+    email: 'delete-oauth@example.test', emailVerified: new Date(),
+    identities: { create: { provider: 'google', providerAccountId: 'delete-oauth-sub' } },
+  } });
+  const cookie = `__Secure-next-auth.session-token=${await encode({ token: { sub: user.id }, secret: process.env.NEXTAUTH_SECRET!, maxAge: 3600 })}`;
+  const response = await deleteRoutes.POST(request('account/delete', 'POST', cookie, { confirmation: 'DELETE' }));
+  expect(response.status).toBe(501);
+  expect((await response.json()).error.code).toBe('PASSWORD_STEP_UP_UNAVAILABLE');
+  expect(await db.accountUser.findUnique({ where: { id: user.id } })).not.toBeNull();
 }, 30_000);
 
 test('account deletion reports 409 blocker counts while owned resources remain', async () => {

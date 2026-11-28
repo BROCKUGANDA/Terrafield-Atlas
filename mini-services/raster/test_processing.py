@@ -10,7 +10,7 @@ import artifacts
 from processing import Bbox, process_raster_bytes
 
 
-def tiff_bytes(array: np.ndarray, nodata: float = -9999) -> bytes:
+def tiff_bytes(array: np.ndarray, nodata: float = -9999, crs: str | None = "EPSG:4326") -> bytes:
     with rasterio.MemoryFile() as memfile:
         with memfile.open(
             driver="GTiff",
@@ -18,7 +18,7 @@ def tiff_bytes(array: np.ndarray, nodata: float = -9999) -> bytes:
             width=array.shape[1],
             count=1,
             dtype=array.dtype,
-            crs="EPSG:4326",
+            crs=crs,
             transform=from_origin(36.0, 1.0, 0.01, 0.01),
             nodata=nodata,
         ) as dataset:
@@ -56,13 +56,39 @@ class RasterProcessingTests(unittest.TestCase):
             process_raster_bytes(tiff_bytes(np.ones((2, 2), dtype="float32")), band=2)
         with self.assertRaises(ValueError):
             process_raster_bytes(tiff_bytes(np.ones((2, 2), dtype="float32")), bbox=Bbox(west=2, south=2, east=1, north=1))
+    def test_missing_crs_and_excessive_output_size_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "CRS is required"):
+            process_raster_bytes(tiff_bytes(np.ones((2, 2), dtype="float32"), crs=None))
+        with self.assertRaisesRegex(ValueError, "pixel processing limit"):
+            process_raster_bytes(tiff_bytes(np.ones((2, 2), dtype="float32")), target_resolution=1e-12)
+
+    def test_pending_scan_writes_no_artifact_and_rejected_scan_cannot_publish(self):
+        with tempfile.TemporaryDirectory() as directory:
+            original = artifacts.ARTIFACT_DIR
+            artifacts.ARTIFACT_DIR = Path(directory)
+            try:
+                result = artifacts.persist_result(
+                    {"statistics": {"mean": 1}, "lineage": {"inputSha256": "abc"}},
+                    artifacts.ScanResult("pending", "scanner_not_configured"),
+                )
+                self.assertTrue(result["artifactRef"].startswith("pending:"))
+                self.assertEqual(result["artifactScan"]["status"], "pending")
+                self.assertEqual(list(Path(directory).iterdir()), [])
+                with self.assertRaisesRegex(ValueError, "cannot be published"):
+                    artifacts.persist_result(
+                        {"statistics": {"mean": 1}, "lineage": {"inputSha256": "abc"}},
+                        artifacts.ScanResult("rejected", "scanner_rejected"),
+                    )
+            finally:
+                artifacts.ARTIFACT_DIR = original
+
 
     def test_persist_result_writes_artifact_to_bounded_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             original = artifacts.ARTIFACT_DIR
             artifacts.ARTIFACT_DIR = Path(directory)
             try:
-                result = artifacts.persist_result({"statistics": {"mean": 1}, "lineage": {"inputSha256": "abc"}})
+                result = artifacts.persist_result({"statistics": {"mean": 1}, "lineage": {"inputSha256": "abc"}}, artifacts.ScanResult("clean", "scanner_reported_clean", "test-scanner-contract", "2026-11-28T00:00:00+00:00"))
                 self.assertTrue(result["artifactRef"].startswith("raster:"))
                 self.assertGreater(result["artifactBytes"], 0)
                 self.assertEqual(len(list(Path(directory).glob("*.json"))), 1)

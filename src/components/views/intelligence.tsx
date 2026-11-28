@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { HudPanel, SectionHeader, StatusPill } from '@/components/ui-mc/kit';
+import { CapabilityGate } from '@/components/system/capability-gate';
 import { EmptyState, FaultPanel } from '@/components/system/query-state';
 
 const EXAMPLES = [
@@ -69,7 +70,9 @@ export function IntelligenceView() {
         <div className="flex flex-wrap gap-2">
           {EXAMPLES.map((example) => <Button key={example} variant="outline" size="sm" className="h-8 border-edge font-mono text-[10px] text-dim" onClick={() => setQuery(example)}>{example}</Button>)}
         </div>
-        <Button className="h-9 w-fit font-mono text-xs uppercase tracking-wide-mc" onClick={() => createPlan.mutate()} disabled={createPlan.isPending || query.trim().length < 3}><BrainCircuit className="h-4 w-4" />{createPlan.isPending ? 'Building validated plan…' : 'Inspect analysis plan'}</Button>
+        <CapabilityGate capability="canRunAnalysis">
+          <Button className="h-9 w-fit font-mono text-xs uppercase tracking-wide-mc" onClick={() => createPlan.mutate()} disabled={createPlan.isPending || query.trim().length < 3}><BrainCircuit className="h-4 w-4" />{createPlan.isPending ? 'Building validated plan…' : 'Inspect analysis plan'}</Button>
+        </CapabilityGate>
       </HudPanel>
 
       {plan && run && (
@@ -82,7 +85,7 @@ export function IntelligenceView() {
             <div><p className="font-mono text-[9px] uppercase tracking-wide-mc text-faint">Method</p><p className="mt-1 text-xs text-dim">{plan.method}</p></div>
           </div>
           <div className="border-t border-edge pt-3"><p className="font-mono text-[9px] uppercase tracking-wide-mc text-caution">Limitations & assumptions</p><ul className="mt-1 list-inside list-disc space-y-1 text-[11px] text-dim">{plan.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></div>
-          <div className="flex flex-wrap items-center gap-3"><Button onClick={() => approve.mutate()} disabled={approve.isPending || plan.intent === 'unsupported' || run.status !== 'awaiting_approval'} className="h-9 font-mono text-xs uppercase tracking-wide-mc"><Play className="h-3.5 w-3.5" />Approve & run</Button><span className="flex items-center gap-1.5 text-[10px] text-faint"><ShieldCheck className="h-3.5 w-3.5 text-signal" />Human approval required · tools are tenant-scoped</span></div>
+          <div className="flex flex-wrap items-center gap-3"><CapabilityGate capability="canRunAnalysis"><Button onClick={() => approve.mutate()} disabled={approve.isPending || plan.intent === 'unsupported' || run.status !== 'awaiting_approval'} className="h-9 font-mono text-xs uppercase tracking-wide-mc"><Play className="h-3.5 w-3.5" />Approve & run</Button></CapabilityGate><span className="flex items-center gap-1.5 text-[10px] text-faint"><ShieldCheck className="h-3.5 w-3.5 text-signal" />Human approval required · tools are tenant-scoped</span></div>
         </HudPanel>
       )}
 

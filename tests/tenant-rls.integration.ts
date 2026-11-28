@@ -24,6 +24,19 @@ const publicFarm = await rawDb.farm.create({ data: { name: `Public ${suffix}`, c
 const ownFarm = await rawDb.farm.create({ data: { ownerId: owner.id, name: `Own ${suffix}`, centroidLat: 1, centroidLon: 1 } });
 const otherFarm = await rawDb.farm.create({ data: { ownerId: other.id, name: `Other ${suffix}`, centroidLat: 2, centroidLon: 2 } });
 const orgFarm = await rawDb.farm.create({ data: { ownerId: owner.id, organizationId: organization.id, name: `Org ${suffix}`, centroidLat: 3, centroidLon: 3 } });
+const ownField = await rawDb.field.create({ data: { farmId: ownFarm.id, ownerId: owner.id, name: 'Proxy own field', boundaryGeoJson: '{"type":"Polygon","coordinates":[]}' } });
+const otherField = await rawDb.field.create({ data: { farmId: otherFarm.id, ownerId: other.id, name: 'Proxy other field', boundaryGeoJson: '{"type":"Polygon","coordinates":[]}' } });
+const orgField = await rawDb.field.create({ data: { farmId: orgFarm.id, ownerId: owner.id, organizationId: organization.id, name: 'Proxy org field', boundaryGeoJson: '{"type":"Polygon","coordinates":[]}' } });
+const ownActivity = await rawDb.farmActivity.create({ data: { farmId: ownFarm.id, ownerId: owner.id, type: 'observation', occurredAt: new Date(), notes: 'Own', clientMutationId: `proxy-activity-${suffix}`, createdById: owner.id } });
+const otherActivity = await rawDb.farmActivity.create({ data: { farmId: otherFarm.id, ownerId: other.id, type: 'observation', occurredAt: new Date(), notes: 'Other', clientMutationId: `proxy-activity-other-${suffix}`, createdById: other.id } });
+const ownMutation = await rawDb.offlineMutation.create({ data: { ownerId: owner.id, userId: owner.id, entityType: 'Field', entityId: ownField.id, clientMutationId: `proxy-mutation-${suffix}`, baseVersion: 1, operation: 'update', payloadJson: '{}', status: 'pending' } });
+const otherMutation = await rawDb.offlineMutation.create({ data: { ownerId: other.id, userId: other.id, entityType: 'Field', entityId: otherField.id, clientMutationId: `proxy-mutation-other-${suffix}`, baseVersion: 1, operation: 'update', payloadJson: '{}', status: 'pending' } });
+const periodStart = new Date('2026-01-01T00:00:00.000Z');
+const periodEnd = new Date('2026-01-31T00:00:00.000Z');
+const ownFood = await rawDb.foodSecurityAssessment.create({ data: { ownerId: owner.id, region: 'Own', periodStart, periodEnd, status: 'draft', marketSummaryJson: '{}', environmentalSummaryJson: '{}', limitationsJson: '{}' } });
+const otherFood = await rawDb.foodSecurityAssessment.create({ data: { ownerId: other.id, region: 'Other', periodStart, periodEnd, status: 'draft', marketSummaryJson: '{}', environmentalSummaryJson: '{}', limitationsJson: '{}' } });
+const ownWater = await rawDb.waterAssessment.create({ data: { ownerId: owner.id, region: 'Own', periodStart, periodEnd, productIdsJson: '[]', status: 'draft', procedureJson: '{}', limitationsJson: '{}' } });
+const otherWater = await rawDb.waterAssessment.create({ data: { ownerId: other.id, region: 'Other', periodStart, periodEnd, productIdsJson: '[]', status: 'draft', procedureJson: '{}', limitationsJson: '{}' } });
 
 const scopedContext = (userId: string | null, organizationId: string | null) => ({
   userId, organizationId, organizationName: null,
@@ -58,6 +71,43 @@ test('request-scoped reads run under RLS through the tenant proxy', async () => 
   expect(orgIds).toContain(orgFarm.id);
   expect(orgIds).toContain(ownFarm.id);
   expect(orgIds).not.toContain(otherFarm.id);
+}, 30_000);
+
+test('new domain reads use the request tenant through the tenant proxy', async () => {
+  const anonymous = await withTenantContext(scopedContext(null, null), async () => ({
+    fields: await db.field.findMany({ select: { id: true } }),
+    activities: await db.farmActivity.findMany({ select: { id: true } }),
+    mutations: await db.offlineMutation.findMany({ select: { id: true } }),
+    food: await db.foodSecurityAssessment.findMany({ select: { id: true } }),
+    water: await db.waterAssessment.findMany({ select: { id: true } }),
+  }));
+  expect(anonymous.fields.map((row) => row.id)).not.toContain(ownField.id);
+  expect(anonymous.activities.map((row) => row.id)).not.toContain(ownActivity.id);
+  expect(anonymous.mutations.map((row) => row.id)).not.toContain(ownMutation.id);
+  expect(anonymous.food.map((row) => row.id)).not.toContain(ownFood.id);
+  expect(anonymous.water.map((row) => row.id)).not.toContain(ownWater.id);
+
+  const mine = await withTenantContext(scopedContext(owner.id, null), async () => ({
+    fields: await db.field.findMany({ select: { id: true } }),
+    activities: await db.farmActivity.findMany({ select: { id: true } }),
+    mutations: await db.offlineMutation.findMany({ select: { id: true } }),
+    food: await db.foodSecurityAssessment.findMany({ select: { id: true } }),
+    water: await db.waterAssessment.findMany({ select: { id: true } }),
+  }));
+  expect(mine.fields.map((row) => row.id)).toEqual(expect.arrayContaining([ownField.id]));
+  expect(mine.fields.map((row) => row.id)).not.toContain(otherField.id);
+  expect(mine.activities.map((row) => row.id)).toEqual(expect.arrayContaining([ownActivity.id]));
+  expect(mine.activities.map((row) => row.id)).not.toContain(otherActivity.id);
+  expect(mine.mutations.map((row) => row.id)).toEqual(expect.arrayContaining([ownMutation.id]));
+  expect(mine.mutations.map((row) => row.id)).not.toContain(otherMutation.id);
+  expect(mine.food.map((row) => row.id)).toEqual(expect.arrayContaining([ownFood.id]));
+  expect(mine.food.map((row) => row.id)).not.toContain(otherFood.id);
+  expect(mine.water.map((row) => row.id)).toEqual(expect.arrayContaining([ownWater.id]));
+  expect(mine.water.map((row) => row.id)).not.toContain(otherWater.id);
+
+  const organizationFields = await withTenantContext(scopedContext(owner.id, organization.id), async () => db.field.findMany({ select: { id: true } }));
+  expect(organizationFields.map((row) => row.id)).toContain(orgField.id);
+  expect(organizationFields.map((row) => row.id)).not.toContain(otherField.id);
 }, 30_000);
 
 test('cross-tenant writes affect zero rows through the tenant proxy', async () => {

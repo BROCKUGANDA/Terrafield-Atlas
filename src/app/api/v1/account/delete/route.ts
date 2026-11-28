@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { getToken } from 'next-auth/jwt';
+import { getSessionAccount } from '@/lib/auth';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { rawDb } from '@/lib/db';
@@ -10,7 +10,7 @@ import { accountRateLimit, sameAccountOrigin, verifyPassword } from '@/lib/accou
 export const runtime = 'nodejs';
 
 const schema = z.object({
-  password: z.string().min(1).max(1024),
+  password: z.string().min(1).max(1024).optional(),
   confirmation: z.literal('DELETE'),
 });
 
@@ -62,15 +62,23 @@ class AccountHasBlockersError extends Error {
     this.name = 'AccountHasBlockersError';
   }
 }
+class SessionRevokedError extends Error {
+  constructor() {
+    super('account session was revoked');
+    this.name = 'SessionRevokedError';
+  }
+}
+
 
 /**
  * POST /api/v1/account/delete
  *
- * Self-service account erasure. Requires the signed-in account's password and
- * an explicit confirmation phrase. Accounts that still own organizations,
- * farms, watchlists, invitations or API keys are refused with counts so the
- * owner can transfer or remove that data first; the audit event and the delete
- * commit atomically.
+ * Self-service account erasure. Requires a current session, the account's
+ * password step-up and an explicit confirmation phrase. OAuth-only accounts
+ * receive an explicit unavailable response until a safe step-up exists.
+ * Accounts that still own organizations, farms, watchlists, invitations or API
+ * keys are refused with counts; the live-session recheck, audit event and
+ * delete commit atomically.
  */
 export async function POST(req: NextRequest) {
   const correlationId = getCorrelationId(req.headers.get('x-correlation-id'));
@@ -81,13 +89,8 @@ export async function POST(req: NextRequest) {
 
   // No tenant context exists for this route: resolve the verified account on
   // the owner connection, which bypasses RLS for the auth lookup.
-  const token = await getToken({ req: req as Parameters<typeof getToken>[0]['req'], secret: process.env.NEXTAUTH_SECRET });
-  if (!token?.sub) return errorResponse(401, 'AUTH_REQUIRED', 'a verified account is required', correlationId);
-  const user = await rawDb.accountUser.findUnique({
-    where: { id: token.sub },
-    select: { id: true, passwordHash: true, emailVerified: true },
-  });
-  if (!user?.emailVerified) return errorResponse(401, 'AUTH_REQUIRED', 'a verified account is required', correlationId);
+  const user = await getSessionAccount(req);
+  if (!user) return errorResponse(401, 'AUTH_REQUIRED', 'a verified, unrevoked account session is required', correlationId);
 
   if (!await accountRateLimit('account-delete:global', 'all', 30, 60_000)
     || !await accountRateLimit('account-delete', user.id, 5, 15 * 60_000)) {
@@ -96,12 +99,19 @@ export async function POST(req: NextRequest) {
 
   const parsed = await parseBody(req, schema);
   if (!parsed.ok) return parsed.res;
-  if (!await verifyPassword(parsed.data.password, user.passwordHash)) {
+  if (!user.passwordHash) {
+    return errorResponse(501, 'PASSWORD_STEP_UP_UNAVAILABLE', 'this OAuth-only account has no password step-up; use the account provider support flow', correlationId);
+  }
+  if (!parsed.data.password || !await verifyPassword(parsed.data.password, user.passwordHash)) {
     return errorResponse(401, 'INVALID_PASSWORD', 'password is incorrect', correlationId);
   }
 
   try {
     await rawDb.$transaction(async (tx) => {
+      const current = await tx.$queryRaw<Array<{ emailVerified: Date | null; sessionVersion: number }>>`
+        SELECT "emailVerified", "sessionVersion" FROM "AccountUser" WHERE id = ${user.id} FOR UPDATE
+      `;
+      if (!current[0]?.emailVerified || current[0].sessionVersion !== user.sessionVersion) throw new SessionRevokedError();
       const counts = await countBlockers(tx, user.id);
       if (Object.values(counts).some((count) => count > 0)) throw new AccountHasBlockersError(counts);
       await tx.auditEvent.create({ data: {
@@ -116,6 +126,9 @@ export async function POST(req: NextRequest) {
       await tx.accountUser.delete({ where: { id: user.id } });
     });
   } catch (error) {
+    if (error instanceof SessionRevokedError) {
+      return errorResponse(401, 'AUTH_REQUIRED', 'account session was revoked before deletion', correlationId);
+    }
     if (error instanceof AccountHasBlockersError) {
       return errorResponse(
         409,

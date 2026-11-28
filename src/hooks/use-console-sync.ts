@@ -21,6 +21,7 @@ import { logEvent } from '@/components/state/log-store';
 
 const VALID_VIEWS = new Set<ViewKey>([
   'landing', 'dashboard', 'explorer', 'sources', 'analysis', 'farm', 'rotation', 'markets', 'provenance', 'fire', 'reports', 'organizations', 'billing', 'intelligence', 'admin', 'settings',
+  'community', 'response', 'offline', 'food', 'water', 'impact', 'hazards',
 ]);
 
 function readHash(): URLSearchParams | null {
@@ -30,7 +31,7 @@ function readHash(): URLSearchParams | null {
   return new URLSearchParams(raw);
 }
 
-export function useConsoleUrlSync(enabled: boolean): void {
+export function useConsoleUrlSync(enabled: boolean, canAccessView: (view: ViewKey) => boolean): void {
   const { view, setView, activeFarmId, setActiveFarmId, location, setLocation } = useSession();
   const regions = useQuery({ queryKey: ['regions'], queryFn: api.regions, staleTime: 600_000, retry: 1 });
 
@@ -42,7 +43,14 @@ export function useConsoleUrlSync(enabled: boolean): void {
     const restore = () => {
       const params = readHash();
       const target = params?.get('view') as ViewKey | null;
-      if (target && VALID_VIEWS.has(target)) setView(target);
+      if (target && VALID_VIEWS.has(target)) {
+        if (canAccessView(target)) setView(target);
+        else {
+          setView('landing');
+          setActiveFarmId(null);
+          return;
+        }
+      }
       const farm = params?.get('farm');
       setActiveFarmId(farm && farm !== 'none' ? farm : null);
       const region = (regions.data?.regions ?? []).find((r) => r.key === params?.get('region'));
@@ -61,7 +69,7 @@ export function useConsoleUrlSync(enabled: boolean): void {
       window.removeEventListener('hashchange', restore);
       window.removeEventListener('popstate', restore);
     };
-  }, [enabled, regions.data, setView, setActiveFarmId, setLocation]);
+  }, [enabled, canAccessView, regions.data, setView, setActiveFarmId, setLocation]);
 
   // 1a. Apply view + farm from the incoming hash exactly once.
   useEffect(() => {
@@ -73,7 +81,14 @@ export function useConsoleUrlSync(enabled: boolean): void {
     const viewParam = params.get('view') as ViewKey | null;
     const farm = params.get('farm');
 
-    if (viewParam && VALID_VIEWS.has(viewParam)) setView(viewParam);
+    if (viewParam && VALID_VIEWS.has(viewParam)) {
+      if (canAccessView(viewParam)) setView(viewParam);
+      else {
+        setView('landing');
+        setActiveFarmId(null);
+        return;
+      }
+    }
     if (farm && farm !== 'none') setActiveFarmId(farm);
 
     if ((viewParam && VALID_VIEWS.has(viewParam)) || (farm && farm !== 'none')) {
@@ -85,7 +100,7 @@ export function useConsoleUrlSync(enabled: boolean): void {
         view: viewParam ?? 'landing',
       });
     }
-  }, [enabled, setActiveFarmId, setView]);
+  }, [enabled, canAccessView, setActiveFarmId, setView]);
 
   // 1b. Apply the region preset once the catalogue is available.
   useEffect(() => {

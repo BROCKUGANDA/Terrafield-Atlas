@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { HudPanel, SectionHeader, StatusPill } from '@/components/ui-mc/kit';
 import { EmptyState, FaultPanel } from '@/components/system/query-state';
 import { SkeletonPanel } from '@/components/system/skeletons';
+import { useCapabilities } from '@/components/system/capability-gate';
 import { useToast } from '@/hooks/use-toast';
 
 const SIGNAL = '#45e39a';
@@ -142,6 +143,9 @@ export function MarketsView() {
   const unit = data?.selection.unit ?? null;
   const currency = data?.selection.currency ?? null;
 
+  const capabilities = useCapabilities();
+  const canIngest = capabilities.data?.canRunAnalysis === true;
+
   const ingest = useMutation({
     mutationFn: api.ingestMarketPrices,
     onSuccess: (result) => {
@@ -160,7 +164,7 @@ export function MarketsView() {
     },
   });
 
-  const ingestButton = (
+  const ingestButton = canIngest ? (
     <Button onClick={() => ingest.mutate()} disabled={ingest.isPending} className="font-mono text-[11px] uppercase tracking-wide-mc">
       {ingest.isPending ? (
         <><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> Downloading HDX/WFP…</>
@@ -168,6 +172,8 @@ export function MarketsView() {
         <><RefreshCw className="h-3.5 w-3.5" aria-hidden /> Fetch latest prices</>
       )}
     </Button>
+  ) : (
+    <span className="text-[11px] text-faint">Price ingestion requires a verified account with analysis permission.</span>
   );
 
   const latest = data?.provenance.latestIngestion ?? prices.data?.provenance.latestIngestion ?? null;

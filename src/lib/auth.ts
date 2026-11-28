@@ -2,7 +2,7 @@ import type { NextAuthOptions } from 'next-auth';
 import GoogleProvider from 'next-auth/providers/google';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import { getToken } from 'next-auth/jwt';
-import { db } from '@/lib/db';
+import { db, rawDb } from '@/lib/db';
 import { allowAccountAttempt, normalizeEmail, verifyPassword } from '@/lib/account-security';
 
 export async function authenticatePassword(email: string, password: string) {
@@ -72,12 +72,28 @@ export const authOptions: NextAuthOptions = {
   },
 };
 
-export async function accountUserId(req: Request): Promise<string | null> {
+export interface SessionAccount {
+  id: string;
+  emailVerified: Date;
+  sessionVersion: number;
+  passwordHash: string | null;
+}
+
+/** Resolve a live NextAuth session against the account's current revocation version. */
+export async function getSessionAccount(req: Request): Promise<SessionAccount | null> {
   if (!process.env.NEXTAUTH_SECRET) return null;
   const token = await getToken({ req: req as Parameters<typeof getToken>[0]['req'], secret: process.env.NEXTAUTH_SECRET });
-  if (!token?.sub) return null;
-  const user = await db.accountUser.findUnique({ where: { id: token.sub }, select: { id: true, emailVerified: true, sessionVersion: true } });
+  if (!token?.sub || typeof token.exp !== 'number' || token.exp * 1000 <= Date.now()) return null;
+  const user = await rawDb.accountUser.findUnique({
+    where: { id: token.sub },
+    select: { id: true, emailVerified: true, sessionVersion: true, passwordHash: true },
+  });
   if (!user?.emailVerified) return null;
-  const tokenVersion = (token as { sessionVersion?: number }).sessionVersion ?? 0;
-  return tokenVersion === user.sessionVersion ? user.id : null;
+  const tokenVersion = 'sessionVersion' in token && typeof token.sessionVersion === 'number' ? token.sessionVersion : 0;
+  if (tokenVersion !== user.sessionVersion) return null;
+  return { id: user.id, emailVerified: user.emailVerified, sessionVersion: user.sessionVersion, passwordHash: user.passwordHash };
+}
+
+export async function accountUserId(req: Request): Promise<string | null> {
+  return (await getSessionAccount(req))?.id ?? null;
 }

@@ -10,6 +10,7 @@ import {
   LayoutDashboard, Map, LineChart, Tractor, Sprout, ScrollText, Flame,
   FileText, Settings, ChevronRight, Menu, LogOut, Home, FlameKindling,
   Building2, CreditCard, BrainCircuit, Database, ShieldCheck, ShoppingBasket,
+  Users, Siren, WifiOff, Wheat, Droplets, ChartNoAxesCombined, TriangleAlert,
 } from 'lucide-react';
 import { useSession, type ViewKey } from '@/components/state/store';
 import { api } from '@/lib/api-client';
@@ -25,34 +26,45 @@ import { SourceSignsSummaryChip } from '@/components/system/source-signs';
 import { CommandPalette, CommandPaletteTrigger, ShortcutsHelp } from '@/components/system/command-palette';
 import { MissionLogButton } from '@/components/system/mission-log';
 import { GuidedTour } from '@/components/system/guided-tour';
+import { useCapabilities } from '@/components/system/capability-gate';
+import { canAccessView, type ViewCapabilities } from '@/lib/view-access';
 import { cn } from '@/lib/utils';
 
-const NAV: { key: ViewKey; label: string; short: string; icon: React.ComponentType<{ className?: string }>; group: string }[] = [
+export const NAV: { key: ViewKey; label: string; short: string; icon: React.ComponentType<{ className?: string }>; group: 'mission' | 'intelligence' | 'planning' | 'resilience' | 'operations' | 'enterprise' | 'trust' }[] = [
   { key: 'landing', label: 'Mission Overview', short: 'Overview', icon: Home, group: 'mission' },
   { key: 'dashboard', label: 'Earth Intelligence', short: 'Earth', icon: LayoutDashboard, group: 'intelligence' },
   { key: 'explorer', label: 'Geospatial Explorer', short: 'Explorer', icon: Map, group: 'intelligence' },
   { key: 'sources', label: 'Data Catalogue', short: 'Data', icon: Database, group: 'intelligence' },
   { key: 'analysis', label: 'Environmental Analysis', short: 'Analysis', icon: LineChart, group: 'intelligence' },
+  { key: 'hazards', label: 'Hazard Assessment', short: 'Hazards', icon: TriangleAlert, group: 'intelligence' },
   { key: 'fire', label: 'Fire Intelligence', short: 'Fire', icon: Flame, group: 'intelligence' },
   { key: 'farm', label: 'Farm Workspace', short: 'Farms', icon: Tractor, group: 'planning' },
   { key: 'rotation', label: 'Rotation Planner', short: 'Rotation', icon: Sprout, group: 'planning' },
   { key: 'markets', label: 'Market Prices', short: 'Markets', icon: ShoppingBasket, group: 'planning' },
   { key: 'reports', label: 'Field Reports', short: 'Reports', icon: FileText, group: 'planning' },
+  { key: 'community', label: 'Community Feed', short: 'Community', icon: Users, group: 'resilience' },
+  { key: 'food', label: 'Food Security', short: 'Food', icon: Wheat, group: 'resilience' },
+  { key: 'water', label: 'Water Assessment', short: 'Water', icon: Droplets, group: 'resilience' },
+  { key: 'response', label: 'Incident Response', short: 'Response', icon: Siren, group: 'operations' },
+  { key: 'offline', label: 'Offline Workspace', short: 'Offline', icon: WifiOff, group: 'operations' },
   { key: 'organizations', label: 'Organization Workspace', short: 'Workspace', icon: Building2, group: 'enterprise' },
   { key: 'billing', label: 'Plans & Usage', short: 'Plans', icon: CreditCard, group: 'enterprise' },
   { key: 'intelligence', label: 'Atlas Intelligence', short: 'Intelligence', icon: BrainCircuit, group: 'enterprise' },
+  { key: 'impact', label: 'Impact Metrics', short: 'Impact', icon: ChartNoAxesCombined, group: 'trust' },
   { key: 'provenance', label: 'Evidence & Provenance', short: 'Provenance', icon: ScrollText, group: 'trust' },
   { key: 'admin', label: 'Platform Administration', short: 'Admin', icon: ShieldCheck, group: 'trust' },
   { key: 'settings', label: 'System Health', short: 'Systems', icon: Settings, group: 'trust' },
 ];
 
-const GROUP_LABEL: Record<string, string> = {
-  mission: 'Mission',
-  intelligence: 'Earth Intelligence',
-  planning: 'Field Planning',
-  enterprise: 'Institution & Commerce',
-  trust: 'Trust & Systems',
-};
+export const NAV_GROUPS = ['mission', 'intelligence', 'planning', 'resilience', 'operations', 'enterprise', 'trust'] as const;
+
+/** One filtered, non-empty navigation model shared by desktop and mobile rails. */
+export function getVisibleNavigation(capabilities?: ViewCapabilities | null) {
+  const visible = NAV.filter((item) => canAccessView(item.key, capabilities));
+  return NAV_GROUPS
+    .map((key) => ({ key, items: visible.filter((item) => item.group === key) }))
+    .filter((group) => group.items.length > 0);
+}
 
 /** Ticking UTC mission clock (post-mount only to avoid hydration drift). */
 function MissionClock() {
@@ -132,20 +144,21 @@ function FireWatchAlerts() {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const locale = useLocale();
   const { view, setView, location, activeFarmId, setActiveFarmId, operator, logout } = useSession();
+  const capabilities = useCapabilities();
+  const verifiedAccount = capabilities.data?.authenticated === true;
   const [mobileOpen, setMobileOpen] = useState(false);
-  useConsoleHotkeys(!!operator);
+  useConsoleHotkeys(verifiedAccount);
   // Console-wide push channel: one EventSource keeps this console subscribed
   // to pushed watchlist digests for as long as the shell lives (reconnects
   // handled by the browser; nothing here re-renders the shell).
   useDigestStream();
 
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, refetchInterval: 120_000, retry: 1 });
-  const admin = useQuery({ queryKey: ['account-capabilities'], queryFn: api.capabilities, retry: false, staleTime: 60_000 });
   const farms = useQuery({ queryKey: ['farms'], queryFn: api.farms, retry: 1 });
 
-  const groups = ['mission', 'intelligence', 'planning', 'enterprise', 'trust'];
   const navLabel = (key: ViewKey) => t(locale, `nav.${key}` as Parameters<typeof t>[1]);
   const currentLabel = (() => { const key = NAV.find((n) => n.key === view)?.key; return key ? navLabel(key) : 'Console'; })();
+  const navigation = getVisibleNavigation(capabilities.data);
 
   const navContent = (
     <nav aria-label="Console navigation" data-tour="nav-rail" className="flex h-full flex-col gap-4 px-3 py-4">
@@ -160,19 +173,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <div className="mx-2 h-px bg-gradient-to-r from-nasa/50 via-edge to-transparent" aria-hidden />
 
-      {groups.map((g) => (
+      {navigation.map(({ key: g, items }) => (
         <div key={g} className="flex flex-col gap-1">
           <p className="px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-mission text-faint">
-            {GROUP_LABEL[g]}
+            {t(locale, `nav.group.${g}` as Parameters<typeof t>[1])}
           </p>
-          {NAV.filter((n) => n.group === g).filter((item) => item.key !== 'admin' || admin.data?.isAdmin === true).map((item) => {
+          {items.map((item) => {
             const active = view === item.key;
             const Icon = item.icon;
             return (
               <button
                 key={item.key}
                 onClick={() => {
-                  if (!operator && item.key !== 'landing') useSession.getState().login('GUEST');
                   setView(item.key);
                   setMobileOpen(false);
                 }}
@@ -204,6 +216,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Operator + sources footer */}
       <div className="mt-auto grid gap-2 border-t border-edge px-2 pt-3 pb-1">
+        {!verifiedAccount && !capabilities.isPending && (
+          <a href="/account" className="inline-flex min-h-8 items-center px-2 text-[11px] text-aqua underline underline-offset-4">
+            Verified account · sign in or register
+          </a>
+        )}
         {operator && (
           <div className="flex items-center gap-2">
             <span className="h-1.5 w-1.5 rounded-full bg-signal anim-blink" aria-hidden />
@@ -248,7 +265,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <SheetContent side="left" className="console-mobile-nav w-72 border-edge bg-sidebar p-0" aria-label="Console navigation">
                   <SheetTitle className="sr-only">Console navigation</SheetTitle>
                   <SheetDescription className="sr-only">
-                    Mission modules: overview, earth intelligence, geospatial explorer, analysis, fire intelligence, farm workspace, rotation planner, reports, provenance and system health.
+                    Mission modules include public intelligence, permitted field workspaces, community and resilience summaries, response, offline work, impact, provenance and system health.
                   </SheetDescription>
                   {navContent}
                 </SheetContent>
@@ -268,7 +285,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
 
               <div className="console-command-actions ml-auto flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto sm:gap-3">
-                <OrganizationSwitcher />
+                {verifiedAccount && <OrganizationSwitcher />}
                 <AccountControls />
                 <LocaleSwitcher />
                 <span data-tour="hdr-clock" className="flex items-center">
@@ -323,7 +340,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </Select>
                 </div>
 
-                {operator && (
+                {verifiedAccount && (
                   <>
                     <span data-tour="hdr-cmdk" className="hidden sm:inline-flex">
                       <CommandPaletteTrigger />
@@ -351,10 +368,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <DegradedBanner />
 
-          {/* Console overlays — guided tour, ⌘K command palette and ? shortcuts help */}
+      {verifiedAccount && (
+        <>
           <GuidedTour />
           <CommandPalette />
           <ShortcutsHelp />
+        </>
+      )}
 
           {/* Console viewport — each module is fault-isolated */}
           <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">

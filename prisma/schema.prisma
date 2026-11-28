@@ -33,8 +33,11 @@ model Farm {
   cropHistory     String? // JSON string: [{season, crop, family}] supplied by farmer
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
+  version           Int           @default(1)
 
   soilTests     SoilTest[]
+  fields       Field[]
+  activities   FarmActivity[]
   scenarios     RotationScenario[]
   trendAnalyses TrendAnalysis[]
   observations  EnvironmentalObservation[]
@@ -44,6 +47,7 @@ model Farm {
   @@index([ownerId])
   @@index([organizationId, createdAt])
   @@index([workspaceId])
+  @@index([ownerId, createdAt])
 }
 
 model SoilTest {
@@ -432,6 +436,39 @@ model AccountUser {
   savedMapViews      SavedMapView[]
   reportRecords      ReportRecord[]
   rasterAssets       RasterAsset[]
+  ownedFields                         Field[]                    @relation("FieldOwner")
+  createdFarmActivities               FarmActivity[]             @relation("FarmActivityCreatedBy")
+  ownedFarmActivities               FarmActivity[]             @relation("FarmActivityOwner")
+  authoredCommunityReports            CommunityReport[]          @relation("CommunityReportOwner")
+  reviewedCommunityReports            CommunityReport[]          @relation("CommunityReportReviewer")
+  ownedCommunityAttachments           CommunityAttachment[]      @relation("CommunityAttachmentOwner")
+  ownedIncidents                      Incident[]                 @relation("IncidentOwner")
+  assignedIncidents                   Incident[]                 @relation("IncidentAssignee")
+  ownedFieldAssessments               FieldAssessment[]          @relation("FieldAssessmentOwner")
+  assignedFieldAssessments            FieldAssessment[]          @relation("FieldAssessmentAssignee")
+  reviewedFieldAssessments            FieldAssessment[]          @relation("FieldAssessmentReviewer")
+  ownedInterventions                  Intervention[]             @relation("InterventionOwner")
+  authorizedInterventions             Intervention[]             @relation("InterventionAuthorizer")
+  ownedHazardAssessments              HazardAssessment[]         @relation("HazardAssessmentOwner")
+  reviewedHazardAssessments           HazardAssessment[]         @relation("HazardAssessmentReviewer")
+  ownedIntelligenceAlerts             IntelligenceAlert[]        @relation("IntelligenceAlertOwner")
+  issuedIntelligenceAlerts            IntelligenceAlert[]        @relation("IntelligenceAlertIssuer")
+  acknowledgedIntelligenceAlerts      IntelligenceAlert[]        @relation("IntelligenceAlertAcknowledger")
+  ownedAlertDeliveries              AlertDelivery[]            @relation("AlertDeliveryOwner")
+  ownedFoodSecurityAssessments       FoodSecurityAssessment[]   @relation("FoodSecurityAssessmentOwner")
+  reviewedFoodSecurityAssessments    FoodSecurityAssessment[]   @relation("FoodSecurityAssessmentReviewer")
+  ownedWaterAssessments              WaterAssessment[]          @relation("WaterAssessmentOwner")
+  reviewedWaterAssessments           WaterAssessment[]          @relation("WaterAssessmentReviewer")
+  ownedRestorationProjects           RestorationProject[]       @relation("RestorationProjectOwner")
+  ownedImpactMetricDefinitions       ImpactMetricDefinition[]   @relation("ImpactMetricDefinitionOwner")
+  ownedImpactMetricObservations      ImpactMetricObservation[]  @relation("ImpactMetricObservationOwner")
+  ownedCooperatives                   Cooperative[]              @relation("CooperativeOwner")
+  cooperativeMemberships              CooperativeMembership[]   @relation("CooperativeMembershipUser")
+  ownedCooperativeMemberships       CooperativeMembership[]   @relation("CooperativeMembershipOwner")
+  ownedKnowledgeArticles              KnowledgeArticle[]         @relation("KnowledgeArticleOwner")
+  reviewedKnowledgeArticles           KnowledgeArticle[]         @relation("KnowledgeArticleReviewer")
+  ownedOfflineMutations               OfflineMutation[]          @relation("OfflineMutationOwner")
+  offlineMutations                    OfflineMutation[]          @relation("OfflineMutationUser")
 }
 
 model AccountIdentity {
@@ -566,6 +603,26 @@ model Organization {
   oauthClients   OAuthClient[]
   invoices       Invoice[]
   onchainIntents OnchainPaymentIntent[]
+  fields                          Field[]
+  farmActivities                  FarmActivity[]
+  communityReports                CommunityReport[]
+  communityAttachments            CommunityAttachment[]
+  incidents                       Incident[]                  @relation("IncidentOrganization")
+  assignedIncidents               Incident[]                  @relation("IncidentAssignedOrganization")
+  fieldAssessments                FieldAssessment[]
+  interventions                   Intervention[]
+  hazardAssessments              HazardAssessment[]
+  intelligenceAlerts             IntelligenceAlert[]
+  alertDeliveries                AlertDelivery[]
+  foodSecurityAssessments        FoodSecurityAssessment[]
+  waterAssessments              WaterAssessment[]
+  restorationProjects           RestorationProject[]
+  impactMetricDefinitions        ImpactMetricDefinition[]
+  impactMetricObservations       ImpactMetricObservation[]
+  cooperatives                   Cooperative[]
+  cooperativeMemberships         CooperativeMembership[]
+  knowledgeArticles              KnowledgeArticle[]
+  offlineMutations               OfflineMutation[]
 
   @@index([createdById])
 }
@@ -726,13 +783,15 @@ model WebhookDelivery {
   attempts      Int             @default(0)
   lastError     String?
   nextAttemptAt DateTime?
+  claimHolder    String?
+  claimExpiresAt DateTime?
   deliveredAt   DateTime?
   createdAt     DateTime        @default(now())
 
   @@index([endpointId, status, createdAt])
   @@index([status, nextAttemptAt])
+  @@index([status, claimExpiresAt])
 }
-
 model ReportRecord {
   id             String        @id @default(cuid())
   organizationId String?
@@ -741,7 +800,6 @@ model ReportRecord {
   owner          AccountUser?  @relation(fields: [ownerId], references: [id], onDelete: SetNull)
   farmId         String?
   farm           Farm?         @relation(fields: [farmId], references: [id], onDelete: SetNull)
-  title          String
   format         String // pdf | csv | json
   contentJson    String
   provenanceJson String
@@ -861,17 +919,20 @@ model RasterAsset {
   owner          AccountUser?  @relation(fields: [ownerId], references: [id], onDelete: SetNull)
   organizationId String?
   organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  scanStatus     String        @default("pending") // pending | clean | rejected
+  scannedAt      DateTime?
   filename       String
   format         String
   sourceHash     String
-  artifactRef    String        @unique
+  artifactRef    String
   artifactBytes  Int
   statsJson      String
   lineageJson    String
   createdAt      DateTime      @default(now())
 
   @@index([ownerId, createdAt])
-  @@index([organizationId, createdAt])
+  @@unique([organizationId, ownerId, artifactRef])
+  // Personal artifacts (organizationId IS NULL) also have a partial unique index in migration 20261129060000.
   @@index([sourceHash])
 }
 
@@ -1030,4 +1091,520 @@ model OnchainPayment {
   confirmations Int
   blockNumber   BigInt?
   verifiedAt    DateTime             @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// Community intelligence, response, food/water, ecosystem, impact, and offline
+// domains. Tenant columns are duplicated on child records so every table can
+// enforce the same direct owner/organization RLS boundary.
+// ---------------------------------------------------------------------------
+
+model Field {
+  id              String        @id @default(cuid())
+  ownerId         String?
+  owner           AccountUser?  @relation("FieldOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId  String?
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  farmId          String
+  farm            Farm          @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  name            String
+  boundaryGeoJson String
+  areaHa          Float?
+  cropKey         String?
+  plantedOn       DateTime?
+  notes           String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  version         Int           @default(1)
+
+  @@unique([farmId, name])
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([farmId, createdAt])
+}
+
+model FarmActivity {
+  id               String        @id @default(cuid())
+  ownerId          String?
+  owner            AccountUser?  @relation("FarmActivityOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId   String?
+  organization     Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  farmId           String
+  farm             Farm          @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  type             String
+  occurredAt       DateTime
+  notes            String
+  clientMutationId String        @unique
+  createdById      String
+  createdBy        AccountUser   @relation("FarmActivityCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  version          Int           @default(1)
+
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([farmId, occurredAt])
+  @@index([createdById])
+}
+
+model CommunityReport {
+  id                   String             @id @default(cuid())
+  ownerId              String?
+  owner                AccountUser?       @relation("CommunityReportOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId       String?
+  organization         Organization?      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  category             String
+  description          String
+  latitude             Float
+  longitude            Float
+  locationPrecision    String             @default("approximate") // exact | approximate | admin_area
+  observedAt           DateTime
+  visibility           String             @default("private") // public | private
+  consentAt            DateTime
+  status               String             @default("DRAFT") // DRAFT | SUBMITTED | PROCESSING | NEEDS_CLARIFICATION | UNDER_REVIEW | VERIFIED | PARTIALLY_VERIFIED | REJECTED | DUPLICATE | ARCHIVED
+  reviewerId           String?
+  reviewer             AccountUser?       @relation("CommunityReportReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  verificationRationale String?
+  duplicateOfId        String?
+  duplicateOf          CommunityReport?   @relation("CommunityReportDuplicate", fields: [duplicateOfId], references: [id], onDelete: Restrict)
+  duplicates           CommunityReport[]  @relation("CommunityReportDuplicate")
+  attachments          CommunityAttachment[]
+  incidents            Incident[]                 @relation("IncidentSourceReport")
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  version              Int                @default(1)
+
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([status, observedAt])
+  @@index([visibility, status, observedAt])
+  @@index([reviewerId])
+  @@index([duplicateOfId])
+}
+
+model CommunityAttachment {
+  id             String          @id @default(cuid())
+  ownerId        String?
+  owner          AccountUser?    @relation("CommunityAttachmentOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId String?
+  organization   Organization?   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  reportId       String
+  report         CommunityReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  filename       String
+  contentType    String
+  bytes          Int
+  sha256         String
+  storageRef    String
+  scanStatus     String          @default("pending") // pending | clean | rejected
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  version        Int             @default(1)
+
+  @@unique([reportId, sha256])
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([reportId, createdAt])
+  @@index([scanStatus])
+}
+
+model Incident {
+  id                    String        @id @default(cuid())
+  ownerId               String?
+  owner                 AccountUser?  @relation("IncidentOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId        String?
+  organization          Organization? @relation("IncidentOrganization", fields: [organizationId], references: [id], onDelete: Restrict)
+  sourceReportId        String?
+  sourceReport          CommunityReport? @relation("IncidentSourceReport", fields: [sourceReportId], references: [id], onDelete: Restrict)
+  title                 String
+  category              String
+  severity              String        @default("informational") // informational | watch | advisory | warning | critical
+  status                String        @default("open") // open | assigned | monitoring | closed
+  latitude              Float
+  longitude             Float
+  description           String
+  assignedOrganizationId String?
+  assignedOrganization  Organization? @relation("IncidentAssignedOrganization", fields: [assignedOrganizationId], references: [id], onDelete: Restrict)
+  assignedToUserId      String?
+  assignedToUser        AccountUser?  @relation("IncidentAssignee", fields: [assignedToUserId], references: [id], onDelete: Restrict)
+  closedAt              DateTime?
+  closureReason         String?
+  assessments           FieldAssessment[]
+  interventions         Intervention[]
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+  version               Int           @default(1)
+
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([status, createdAt])
+  @@index([assignedOrganizationId, status])
+  @@index([assignedToUserId, status])
+  @@index([sourceReportId])
+}
+
+model FieldAssessment {
+  id                 String      @id @default(cuid())
+  ownerId            String?
+  owner              AccountUser? @relation("FieldAssessmentOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId     String?
+  organization       Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  incidentId         String
+  incident           Incident    @relation(fields: [incidentId], references: [id], onDelete: Restrict)
+  title              String
+  status             String      @default("draft") // draft | assigned | submitted | approved | rejected
+  assignedToUserId   String?
+  assignedToUser     AccountUser? @relation("FieldAssessmentAssignee", fields: [assignedToUserId], references: [id], onDelete: Restrict)
+  dueAt              DateTime?
+  checklistJson      String
+  findingsJson       String?
+  reviewedByUserId   String?
+  reviewedByUser     AccountUser? @relation("FieldAssessmentReviewer", fields: [reviewedByUserId], references: [id], onDelete: Restrict)
+  reviewRationale    String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+  version            Int         @default(1)
+
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([incidentId, status])
+  @@index([assignedToUserId, status, dueAt])
+  @@index([reviewedByUserId])
+}
+
+model Intervention {
+  id                  String      @id @default(cuid())
+  ownerId             String?
+  owner               AccountUser? @relation("InterventionOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId      String?
+  organization        Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  incidentId          String
+  incident            Incident    @relation(fields: [incidentId], references: [id], onDelete: Restrict)
+  title               String
+  category            String
+  status              String      @default("draft") // draft | review | approved | active | monitoring | completed | cancelled
+  authorizedByUserId  String?
+  authorizedByUser    AccountUser? @relation("InterventionAuthorizer", fields: [authorizedByUserId], references: [id], onDelete: Restrict)
+  startedAt           DateTime?
+  completedAt         DateTime?
+  outcomeJson         String?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+  version             Int         @default(1)
+
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([incidentId, status])
+  @@index([authorizedByUserId])
+}
+
+model HazardAssessment {
+  id             String        @id @default(cuid())
+  ownerId        String?
+  owner          AccountUser?  @relation("HazardAssessmentOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  hazardType     String // drought | flood | fire | heat | vegetation_stress | heavy_rainfall | water_stress | land_degradation
+  severity       String        @default("informational") // informational | watch | advisory | warning | critical
+  status         String        @default("draft") // draft | review | published | closed
+  latitude       Float
+  longitude      Float
+  observedFrom   DateTime
+  observedTo     DateTime
+  methodVersion  String
+  evidenceJson   String
+  limitationsJson String
+  confidenceJson String
+  reviewerId     String?
+  reviewer       AccountUser?  @relation("HazardAssessmentReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  publishedAt    DateTime?
+  alerts         IntelligenceAlert[]
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  version        Int           @default(1)
+
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([status, observedFrom])
+  @@index([hazardType, severity, observedFrom])
+  @@index([reviewerId])
+}
+
+model IntelligenceAlert {
+  id                   String           @id @default(cuid())
+  ownerId              String?
+  owner                AccountUser?     @relation("IntelligenceAlertOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId       String?
+  organization         Organization?    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  assessmentId         String
+  assessment           HazardAssessment @relation(fields: [assessmentId], references: [id], onDelete: Restrict)
+  status               String           @default("issued") // issued | delivered | acknowledged | closed
+  issuedByUserId       String
+  issuedByUser         AccountUser      @relation("IntelligenceAlertIssuer", fields: [issuedByUserId], references: [id], onDelete: Restrict)
+  issuedAt             DateTime
+  acknowledgedByUserId String?
+  acknowledgedByUser   AccountUser?     @relation("IntelligenceAlertAcknowledger", fields: [acknowledgedByUserId], references: [id], onDelete: Restrict)
+  acknowledgedAt       DateTime?
+  deliveries           AlertDelivery[]
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+  version              Int              @default(1)
+
+  @@unique([assessmentId])
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([status, issuedAt])
+  @@index([acknowledgedByUserId])
+}
+
+model AlertDelivery {
+  id             String           @id @default(cuid())
+  ownerId        String?
+  owner          AccountUser?     @relation("AlertDeliveryOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId String?
+  organization   Organization?    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  alertId        String
+  alert          IntelligenceAlert @relation(fields: [alertId], references: [id], onDelete: Restrict)
+  channel        String // in_app | email | webhook | sms | whatsapp | push | voice
+  status         String           @default("pending") // pending | accepted | delivered | failed
+  providerRef    String?
+  attemptedAt    DateTime?
+  deliveredAt    DateTime?
+  error          String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  version        Int              @default(1)
+
+  @@unique([alertId, channel])
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([status, attemptedAt])
+}
+
+model FoodSecurityAssessment {
+  id                      String        @id @default(cuid())
+  ownerId                 String?
+  owner                   AccountUser?  @relation("FoodSecurityAssessmentOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId          String?
+  organization            Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  region                  String
+  periodStart             DateTime
+  periodEnd               DateTime
+  status                  String        @default("draft") // draft | reviewed | published
+  marketSummaryJson       String
+  environmentalSummaryJson String
+  limitationsJson         String
+  reviewerId              String?
+  reviewer                AccountUser?  @relation("FoodSecurityAssessmentReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  publishedAt             DateTime?
+  createdAt               DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
+  version                 Int           @default(1)
+
+  @@unique([organizationId, ownerId, region, periodStart, periodEnd])
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([region, periodStart, periodEnd])
+  @@index([status, publishedAt])
+  @@index([reviewerId])
+}
+
+model WaterAssessment {
+  id              String        @id @default(cuid())
+  ownerId         String?
+  owner           AccountUser?  @relation("WaterAssessmentOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId  String?
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  region          String
+  periodStart     DateTime
+  periodEnd       DateTime
+  productIdsJson  String
+  status          String        @default("draft") // draft | reviewed | published
+  procedureJson   String
+  limitationsJson String
+  reviewerId      String?
+  reviewer        AccountUser?  @relation("WaterAssessmentReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  publishedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  version         Int           @default(1)
+
+  @@unique([organizationId, ownerId, region, periodStart, periodEnd])
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([region, periodStart, periodEnd])
+  @@index([status, publishedAt])
+  @@index([reviewerId])
+}
+
+model RestorationProject {
+  id             String        @id @default(cuid())
+  ownerId        String?
+  owner          AccountUser?  @relation("RestorationProjectOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name           String
+  region         String
+  description    String
+  geometryGeoJson String?
+  status         String        @default("proposed") // proposed | active | monitoring | completed
+  startedAt      DateTime?
+  completedAt    DateTime?
+  outcomeJson    String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  version        Int           @default(1)
+
+  @@unique([organizationId, ownerId, name, region])
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([region, status])
+}
+
+model ImpactMetricDefinition {
+  id             String        @id @default(cuid())
+  ownerId        String?
+  owner          AccountUser?  @relation("ImpactMetricDefinitionOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  key            String        @unique
+  name           String
+  definition     String
+  unit           String
+  source         String
+  securityClass  String // Explicit 'public' enables public read; all other classes remain tenant-only.
+  observations   ImpactMetricObservation[]
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  version        Int           @default(1)
+
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([securityClass])
+}
+
+model ImpactMetricObservation {
+  id                String                @id @default(cuid())
+  ownerId           String?
+  owner             AccountUser?          @relation("ImpactMetricObservationOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId    String?
+  organization      Organization?         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  definitionId      String
+  definition        ImpactMetricDefinition @relation(fields: [definitionId], references: [id], onDelete: Restrict)
+  periodStart       DateTime
+  periodEnd         DateTime
+  value             Float
+  numerator        Float?
+  denominator      Float?
+  evidenceJson      String
+  verificationStatus String               @default("unverified") // unverified | verified
+  measuredAt        DateTime
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  version           Int                   @default(1)
+
+  @@unique([definitionId, periodStart, periodEnd, measuredAt])
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([definitionId, periodStart, periodEnd])
+  @@index([verificationStatus, measuredAt])
+}
+
+model Cooperative {
+  id             String        @id @default(cuid())
+  ownerId        String?
+  owner          AccountUser?  @relation("CooperativeOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name           String
+  region         String
+  description    String
+  status         String        @default("active") // active | suspended
+  memberships    CooperativeMembership[]
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  version        Int           @default(1)
+
+  @@unique([organizationId, ownerId, name, region])
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([region, status])
+}
+
+model CooperativeMembership {
+  id             String        @id @default(cuid())
+  ownerId        String?
+  owner          AccountUser?  @relation("CooperativeMembershipOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  cooperativeId  String
+  cooperative    Cooperative   @relation(fields: [cooperativeId], references: [id], onDelete: Restrict)
+  userId         String
+  user           AccountUser   @relation("CooperativeMembershipUser", fields: [userId], references: [id], onDelete: Restrict)
+  role           String        @default("member") // owner | admin | member
+  status         String        @default("active") // active | suspended
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  version        Int           @default(1)
+
+  @@unique([cooperativeId, userId])
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([cooperativeId, status])
+  @@index([userId, status])
+}
+
+model KnowledgeArticle {
+  id             String        @id @default(cuid())
+  ownerId        String?
+  owner          AccountUser?  @relation("KnowledgeArticleOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  title          String
+  topic          String
+  geography      String
+  language       String
+  content        String
+  evidenceJson   String
+  applicability  String
+  limitations    String
+  license        String
+  status         String        @default("draft") // draft | review | published
+  reviewerId     String?
+  reviewer       AccountUser?  @relation("KnowledgeArticleReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  version        Int           @default(1)
+
+  @@unique([organizationId, ownerId, language, title])
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([status, topic, geography])
+  @@index([reviewerId])
+}
+
+model OfflineMutation {
+  id               String        @id @default(cuid())
+  ownerId          String?
+  owner            AccountUser?  @relation("OfflineMutationOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  organizationId   String?
+  organization     Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId           String
+  user             AccountUser   @relation("OfflineMutationUser", fields: [userId], references: [id], onDelete: Restrict)
+  entityType       String
+  entityId         String
+  clientMutationId String        @unique
+  baseVersion      Int
+  operation        String // create | update
+  payloadJson      String
+  status           String        @default("pending") // pending | synced | conflict | failed
+  error            String?
+  syncedAt         DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  version          Int           @default(1)
+
+  @@index([organizationId, createdAt])
+  @@index([ownerId, createdAt])
+  @@index([userId, status, createdAt])
+  @@index([entityType, entityId])
 }

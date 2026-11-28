@@ -1,0 +1,81 @@
+import { db } from '@/lib/db';
+import {
+  apiHandler, clientKey, errorResponse, jsonResponse, parseBody,
+  rateLimit, rateLimitResponse, withIdempotency, writeMutationEffects,
+} from '@/lib/api/helpers';
+import { requirePermission, resolveTenantContext } from '@/lib/tenancy';
+import { foodAssessmentUpdateSchema } from '@/lib/food-water/contracts';
+import {
+  assessmentOwnerScope, assessmentReadScope, buildFoodSummary, type FoodSummary, foodEvidenceObservationIds, InvalidEvidenceError, serializeFoodAssessment,
+} from '@/lib/food-water/service';
+
+type FoodContext = { params: Promise<{ id: string }> };
+
+export const GET = apiHandler<FoodContext>(async (req, { correlationId, params }) => {
+  const limit = await rateLimit(clientKey(req, 'food-security:read'), { capacity: 60, refillPerMinute: 60 });
+  if (!limit.allowed) return rateLimitResponse(limit.retryAfterSec, correlationId);
+  const context = await resolveTenantContext(req);
+  if (context.userId) requirePermission(context, 'food.read');
+  const { id } = await params;
+  const row = await db.foodSecurityAssessment.findFirst({ where: { AND: [{ id }, assessmentReadScope(context)] } });
+  if (!row) return errorResponse(404, 'NOT_FOUND', 'food assessment not found', correlationId);
+  return jsonResponse({ assessment: serializeFoodAssessment(row) }, { correlationId });
+});
+
+export const PATCH = apiHandler<FoodContext>((req, { correlationId, params }) => withIdempotency(req, `/api/v1/food-security/${req.nextUrl.pathname.split('/')[4]}`, async (req, { userId }) => {
+  const limit = await rateLimit(clientKey(req, 'food-security:update'), { capacity: 20, refillPerMinute: 10 });
+  if (!limit.allowed) return rateLimitResponse(limit.retryAfterSec, correlationId);
+  const context = await resolveTenantContext(req);
+  requirePermission(context, 'food.write');
+  const { id } = await params;
+  const parsed = await parseBody(req, foodAssessmentUpdateSchema);
+  if (!parsed.ok) return parsed.res;
+  const { expectedVersion, ...changes } = parsed.data;
+  return {
+    commit: async (tx) => {
+      const current = await tx.foodSecurityAssessment.findFirst({ where: { AND: [{ id }, assessmentOwnerScope(context)] } });
+      if (!current) return errorResponse(404, 'NOT_FOUND', 'food assessment not found', correlationId);
+      if (current.status !== 'draft') return errorResponse(409, 'INVALID_ASSESSMENT_STATE', 'only draft assessments can be edited', correlationId);
+      if (current.version !== expectedVersion) return errorResponse(409, 'VERSION_CONFLICT', 'assessment version has changed', correlationId);
+      const fields = {
+        region: changes.region ?? current.region,
+        periodStart: changes.periodStart ?? current.periodStart.toISOString().slice(0, 10),
+        periodEnd: changes.periodEnd ?? current.periodEnd.toISOString().slice(0, 10),
+        environmentalObservationIds: changes.environmentalObservationIds ?? foodEvidenceObservationIds(current.environmentalSummaryJson),
+      };
+      if (fields.periodStart > fields.periodEnd) return errorResponse(400, 'INVALID_PERIOD', 'periodEnd must not precede periodStart', correlationId);
+      let summary: FoodSummary;
+      try {
+        summary = await buildFoodSummary(tx, fields, context);
+      } catch (error) {
+        if (error instanceof InvalidEvidenceError) return errorResponse(400, 'INVALID_EVIDENCE', error.message, correlationId);
+        throw error;
+      }
+      const updated = await tx.foodSecurityAssessment.updateMany({
+        where: { id, status: 'draft', version: expectedVersion, ...assessmentOwnerScope(context) },
+        data: {
+          region: fields.region,
+          periodStart: new Date(`${fields.periodStart}T00:00:00.000Z`),
+          periodEnd: new Date(`${fields.periodEnd}T23:59:59.999Z`),
+          marketSummaryJson: JSON.stringify(summary.marketSummary),
+          environmentalSummaryJson: JSON.stringify(summary.environmentalSummary),
+          limitationsJson: JSON.stringify(summary.limitations),
+          version: { increment: 1 },
+        },
+      });
+      if (updated.count !== 1) return errorResponse(409, 'VERSION_CONFLICT', 'assessment was changed concurrently', correlationId);
+      await writeMutationEffects(tx, {
+        actor: `account:${userId}`,
+        action: 'food.assessment.update',
+        targetId: id,
+        organizationId: context.organizationId,
+        aggregateType: 'FoodSecurityAssessment',
+        aggregateId: id,
+        eventType: 'food.assessment.updated',
+        payload: { region: fields.region, periodStart: fields.periodStart, periodEnd: fields.periodEnd },
+      });
+      const row = await tx.foodSecurityAssessment.findUniqueOrThrow({ where: { id } });
+      return jsonResponse({ assessment: serializeFoodAssessment(row) }, { correlationId });
+    },
+  };
+}));

@@ -11,10 +11,13 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { HudPanel, SectionHeader, StatusPill } from '@/components/ui-mc/kit';
+import { useCapabilities } from '@/components/system/capability-gate';
 import { FaultPanel } from '@/components/system/query-state';
 
 export function SourcesView() {
-  const { location } = useSession();
+  const capabilities = useCapabilities();
+  const verifiedAccount = capabilities.data?.authenticated === true;
+  const location = useSession((state) => state.location);
   const { toast } = useToast();
   const sources = useQuery({ queryKey: ['sources'], queryFn: api.sources, retry: 1 });
   const [form, setForm] = useState({ from: '', to: '', collections: '', geometry: '', limit: 20, checkAssets: false });
@@ -24,9 +27,10 @@ export function SourcesView() {
   const [datasetCrs, setDatasetCrs] = useState('');
   const [persistRaster, setPersistRaster] = useState(false);
   const [rasterResult, setRasterResult] = useState<RasterStatsResponse | null>(null);
-  const assets = useQuery({ queryKey: ['raster-assets'], queryFn: api.rasterAssets, retry: 1 });
+  const assets = useQuery({ queryKey: ['raster-assets'], queryFn: api.rasterAssets, enabled: verifiedAccount, retry: 1 });
   const raster = useMutation({
     mutationFn: () => {
+      if (!verifiedAccount) return Promise.reject(new ApiRequestError(401, { code: 'AUTH_REQUIRED', message: 'A verified account is required for raster processing.' }));
       const name = (rasterFile?.name ?? '').toLowerCase();
       return name.endsWith('.nc') || name.endsWith('.nc4') || name.endsWith('.zip')
         ? api.rasterDataset(rasterFile!, { variable: datasetVariable || undefined, crs: datasetCrs || undefined, persist: persistRaster })
@@ -40,9 +44,19 @@ export function SourcesView() {
     onSuccess: (data) => setResult(data),
     onError: (error) => toast({ title: 'STAC discovery failed', description: error instanceof ApiRequestError ? error.message : 'Unexpected error.', variant: 'destructive' }),
   });
+  const rasterDisplay = rasterResult ? {
+    ...rasterResult,
+    ...(rasterResult.rasterAsset && !rasterResult.rasterAsset.available ? { artifactRef: undefined } : {}),
+    rasterAsset: rasterResult.rasterAsset ? {
+      assetId: rasterResult.rasterAsset.assetId,
+      scanStatus: rasterResult.rasterAsset.scanStatus,
+      available: rasterResult.rasterAsset.available,
+      ...(rasterResult.rasterAsset.available ? { artifactRef: rasterResult.rasterAsset.artifactRef } : {}),
+    } : undefined,
+  } : null;
   const useCurrentArea = () => {
     const d = 0.1;
-    setForm((current) => ({ ...current, geometry: JSON.stringify({ type: 'Polygon', coordinates: [[[location.lon - d, location.lat - d], [location.lon + d, location.lat - d], [location.lon + d, location.lat + d], [location.lon - d, location.lat + d], [location.lon - d, location.lat - d]]] }) }));
+    setForm((current) => ({ ...current, geometry: JSON.stringify({ type: 'Polygon', coordinates: [[[location.lon - d, location.lat - d], [location.lon - d, location.lat + d], [location.lon + d, location.lat + d], [location.lon + d, location.lat - d], [location.lon - d, location.lat - d]]] }) }));
   };
 
   return (
@@ -51,7 +65,7 @@ export function SourcesView() {
 
       <HudPanel calm className="flex flex-col gap-3">
         <div className="flex items-center gap-2"><Database className="h-4 w-4 text-aqua" /><h3 className="font-display text-sm font-bold uppercase tracking-wide-mc text-ink">Governed source register</h3></div>
-        {sources.isError ? <FaultPanel error={sources.error} onRetry={() => sources.refetch()} label="Data sources" /> : <div className="overflow-x-auto"><table className="mc-table w-full min-w-[900px]"><thead><tr><th>Provider / product</th><th>Version</th><th>Resolution</th><th>Access</th><th>License</th><th>Status</th></tr></thead><tbody>{(sources.data?.sources ?? []).map((source) => <tr key={source.id} className="border-b border-edge/60 align-top last:border-0"><td className="px-2 py-2"><span className="text-ink">{source.datasetName}</span><span className="telemetry ml-2 text-[10px] text-faint">{source.provider}</span><p className="mt-1 max-w-xl text-[10px] leading-relaxed text-faint">{source.limitations}</p></td><td className="telemetry px-2 py-2">{source.productVersion ?? source.productId ?? '—'}</td><td className="telemetry px-2 py-2">{source.nativeResolutionM ? `${source.nativeResolutionM.toLocaleString()} m` : source.spatialResolution}</td><td className="max-w-xs px-2 py-2 text-[10px] text-dim">{source.accessConditions ?? (source.authRequired ? 'Credentials required' : 'Public')}</td><td className="max-w-xs px-2 py-2 text-[10px] text-dim">{source.license}</td><td><StatusPill status={source.status} pulse={false} /></td></tr>)}</tbody></table></div>}
+        {sources.isError ? <FaultPanel error={sources.error} onRetry={() => sources.refetch()} label="Data sources" /> : <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Scrollable data source catalogue"><table className="mc-table w-full min-w-[900px]"><thead><tr><th>Provider / product</th><th>Version</th><th>Resolution</th><th>Access</th><th>License</th><th>Status</th></tr></thead><tbody>{(sources.data?.sources ?? []).map((source) => <tr key={source.id} className="border-b border-edge/60 align-top last:border-0"><td className="px-2 py-2"><span className="text-ink">{source.datasetName}</span><span className="telemetry ml-2 text-[10px] text-faint">{source.provider}</span><p className="mt-1 max-w-xl text-[10px] leading-relaxed text-faint">{source.limitations}</p></td><td className="telemetry px-2 py-2">{source.productVersion ?? source.productId ?? '—'}</td><td className="telemetry px-2 py-2">{source.nativeResolutionM ? `${source.nativeResolutionM.toLocaleString()} m` : source.spatialResolution}</td><td className="max-w-xs px-2 py-2 text-[10px] text-dim">{source.accessConditions ?? (source.authRequired ? 'Credentials required' : 'Public')}</td><td className="max-w-xs px-2 py-2 text-[10px] text-dim">{source.license}</td><td><StatusPill status={source.status} pulse={false} /></td></tr>)}</tbody></table></div>}
       </HudPanel>
 
       <HudPanel className="flex flex-col gap-3 p-4">
@@ -69,12 +83,14 @@ export function SourcesView() {
 
       <HudPanel calm className="flex flex-col gap-3 p-4">
         <div className="flex items-center gap-2"><UploadCloud className="h-4 w-4 text-signal" /><h3 className="font-display text-sm font-bold uppercase tracking-wide-mc text-ink">Quantitative raster statistics</h3></div>
-        <p className="text-[11px] leading-relaxed text-dim">Upload a GeoTIFF (≤ 50 MB) for pixel statistics, or a NetCDF/Zarr ZIP with CRS metadata for dataset statistics. Clipping, reprojection, resampling, nodata handling, and lineage are shared across all formats.</p>
-        <div className="flex flex-wrap items-center gap-3"><input type="file" accept=".tif,.tiff,image/tiff,.nc,.nc4,.zip" onChange={(event) => setRasterFile(event.target.files?.[0] ?? null)} className="text-xs text-dim" /><Input value={datasetVariable} onChange={(event) => setDatasetVariable(event.target.value)} placeholder="Dataset variable (optional)" className="h-9 w-48 border-edge bg-panel text-ink" /><Input value={datasetCrs} onChange={(event) => setDatasetCrs(event.target.value)} placeholder="CRS override (optional)" className="h-9 w-40 border-edge bg-panel text-ink" /><label className="flex items-center gap-2 text-[11px] text-dim"><input type="checkbox" checked={persistRaster} onChange={(event) => setPersistRaster(event.target.checked)} />Persist derived asset</label><Button onClick={() => raster.mutate()} disabled={raster.isPending || !rasterFile} className="h-9 font-mono text-xs uppercase tracking-wide-mc">{raster.isPending ? 'Processing…' : 'Compute statistics'}</Button></div>
-        {rasterResult && <pre className="max-h-80 overflow-auto rounded-sm border border-edge bg-void p-3 font-mono text-[11px] text-dim">{JSON.stringify(rasterResult, null, 2)}</pre>}
+        <p className="text-[11px] leading-relaxed text-dim">Upload a GeoTIFF (≤ 50 MB) for pixel statistics, or a NetCDF/Zarr ZIP with CRS metadata for dataset statistics. Persisted artifacts remain quarantined unless a configured malware scanner reports clean; byte download is not available.</p>
+        <div className="flex flex-wrap items-center gap-3"><input type="file" aria-label="Raster dataset file" accept=".tif,.tiff,image/tiff,.nc,.nc4,.zip" onChange={(event) => setRasterFile(event.target.files?.[0] ?? null)} className="text-xs text-dim" /><Input value={datasetVariable} onChange={(event) => setDatasetVariable(event.target.value)} placeholder="Dataset variable (optional)" className="h-9 w-48 border-edge bg-panel text-ink" /><Input value={datasetCrs} onChange={(event) => setDatasetCrs(event.target.value)} placeholder="CRS override (optional)" className="h-9 w-40 border-edge bg-panel text-ink" /><label className="flex items-center gap-2 text-[11px] text-dim"><input type="checkbox" checked={persistRaster} disabled={!verifiedAccount} onChange={(event) => setPersistRaster(event.target.checked)} />Persist derived asset</label><Button onClick={() => raster.mutate()} disabled={raster.isPending || !rasterFile || !verifiedAccount} className="h-9 font-mono text-xs uppercase tracking-wide-mc">{raster.isPending ? 'Processing…' : 'Compute statistics'}</Button></div>
+        {!verifiedAccount && !capabilities.isPending && <p className="text-[11px] text-faint">Raster upload and persistence require a verified account. Public catalogue and STAC discovery remain read-only.</p>}
+        {rasterResult?.rasterAsset && !rasterResult.rasterAsset.available && <div className="rounded-sm border border-signal/40 bg-signal/5 p-3 text-[11px] text-signal"><strong>Pending scan — artifact unavailable.</strong> Statistics were computed, but no dataset was published. Configure a malware scanner and re-upload to request a clean scan.</div>}
+        {rasterDisplay && <pre className="max-h-80 overflow-auto rounded-sm border border-edge bg-void p-3 font-mono text-[11px] text-dim">{JSON.stringify(rasterDisplay, null, 2)}</pre>}
         <div className="border-t border-edge pt-3">
           <p className="font-mono text-[9px] uppercase tracking-wide-mc text-faint">Persisted raster assets · {(assets.data?.assets ?? []).length}</p>
-          <div className="mt-2 grid gap-2">{(assets.data?.assets ?? []).map((asset) => <div key={asset.id} className="flex flex-wrap items-center gap-2 border-b border-edge/60 py-2 text-[10px] last:border-0"><span className="font-mono text-aqua">{asset.filename}</span><span className="telemetry text-faint">{asset.format} · {asset.artifactBytes.toLocaleString()} bytes · {asset.artifactRef}</span><span className="telemetry ml-auto text-faint">{new Date(asset.createdAt).toISOString().slice(0, 16).replace('T', ' ')}Z</span></div>)}</div>
+          <div className="mt-2 grid gap-2">{(assets.data?.assets ?? []).map((asset) => <div key={asset.id} className="flex flex-wrap items-center gap-2 border-b border-edge/60 py-2 text-[10px] last:border-0"><span className="font-mono text-aqua">{asset.filename}</span><span className="telemetry text-faint">{asset.format} · {asset.artifactBytes.toLocaleString()} bytes · {asset.scanStatus === 'clean' ? asset.artifactRef : 'quarantined reference withheld'}</span><StatusPill status={asset.scanStatus === 'clean' ? 'scan clean · metadata only' : 'pending scan · unavailable'} pulse={false} /><span className="telemetry ml-auto text-faint">{new Date(asset.createdAt).toISOString().slice(0, 16).replace('T', ' ')}Z</span></div>)}</div>
         </div>
       </HudPanel>
 

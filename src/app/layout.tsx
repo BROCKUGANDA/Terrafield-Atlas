@@ -49,7 +49,7 @@ const FAQ = [
   },
   {
     q: 'How are trends tested?',
-    a: 'Seasonal Mann-Kendall (Hirsch-Slack) with tie-corrected variance, Theil-Sen seasonal slopes with Sen-rank 95% confidence intervals, Hamed-Rao autocorrelation correction, and Benjamini-Hochberg false-discovery-rate control across variables. At least 8 full years of record are required before any significance claim.',
+    a: 'Seasonal Mann-Kendall (Hirsch-Slack) with tie-corrected variance, elapsed-time Theil-Sen seasonal slopes with Sen-rank 95% confidence intervals, a rank-based one-year autocorrelation diagnostic, and Benjamini-Hochberg false-discovery-rate control across tested variables. No exact seasonal Hamed-Rao correction is claimed. At least 8 complete calendar years with all 12 usable months are required before any significance claim.',
   },
   {
     q: 'How does the fire intelligence work?',

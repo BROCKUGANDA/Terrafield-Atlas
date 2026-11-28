@@ -17,6 +17,7 @@ import { FireCalendarChart } from '@/components/charts/scientific-charts';
 import { SectionHeader, StatusPill, TelemetryStat, HudPanel, CoordReadout } from '@/components/ui-mc/kit';
 import { QueryState, FaultPanel, EmptyState } from '@/components/system/query-state';
 import { SourceSignsStrip, EonetEventsPanel, useSourceSigns } from '@/components/system/source-signs';
+import { CapabilityGate } from '@/components/system/capability-gate';
 import { StatSkeletonRow, SkeletonPanel, SweepLoader } from '@/components/system/skeletons';
 import { FireWatchlistsSection } from '@/components/views/fire-watchlists';
 import { RecentFirms } from '@/components/recent-firms';
@@ -224,6 +225,7 @@ export function FireIntelligenceView() {
                 </SelectContent>
               </Select>
             </Field>
+            <CapabilityGate capability="canRunAnalysis">
             <Button
               onClick={() => ingest.mutate()}
               disabled={ingest.isPending || rangeInvalid}
@@ -242,6 +244,7 @@ export function FireIntelligenceView() {
                 </>
               )}
             </Button>
+            </CapabilityGate>
           </div>
           {rangeInvalid && (
             <p className="font-mono text-[10px] uppercase tracking-wide-mc text-caution" role="alert">
@@ -311,20 +314,22 @@ export function FireIntelligenceView() {
               label="Fire detections"
               hint="No detections stored for this range/location yet. Ingest the range above (fire-prone season and region show real activity, e.g. Southern Africa Jul–Oct, or check the Zambia preset)."
               action={
-                <Button
-                  onClick={() => ingest.mutate()}
-                  disabled={ingest.isPending || rangeInvalid}
-                  className="mt-2 h-8 font-mono text-[11px] uppercase tracking-wide-mc"
-                >
-                  {ingest.isPending ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
-                      Processing VIIRS job…
-                    </>
-                  ) : (
-                    'Ingest this range'
-                  )}
-                </Button>
+                <CapabilityGate capability="canRunAnalysis">
+                  <Button
+                    onClick={() => ingest.mutate()}
+                    disabled={ingest.isPending || rangeInvalid}
+                    className="mt-2 h-8 font-mono text-[11px] uppercase tracking-wide-mc"
+                  >
+                    {ingest.isPending ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
+                        Processing VIIRS job…
+                      </>
+                    ) : (
+                      'Ingest this range'
+                    )}
+                  </Button>
+                </CapabilityGate>
               }
             />
           }

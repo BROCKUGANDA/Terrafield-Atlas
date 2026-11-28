@@ -15,6 +15,7 @@ import { Slider } from '@/components/ui/slider';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { CapabilityGate } from '@/components/system/capability-gate';
 import { Kicker, SectionHeader, HudPanel } from '@/components/ui-mc/kit';
 import { QueryState, EmptyState, FaultPanel, LoadingChip } from '@/components/system/query-state';
 import { SkeletonPanel, SweepLoader } from '@/components/system/skeletons';
@@ -389,22 +390,24 @@ export function RotationPlannerView() {
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
-            <Button
-              onClick={() => compare.mutate()}
-              disabled={compare.isPending || scenarios.some((s) => s.cropKeys.length === 0)}
-              data-tour="rotation-compare"
-              className={cn('uppercase', MONO_BTN)}
-            >
-              {compare.isPending ? (
-                <>
-                  <span className="anim-blink h-1.5 w-1.5 rounded-full bg-primary-foreground" aria-hidden /> Scoring alternatives…
-                </>
-              ) : (
-                <>
-                  <Trophy className="h-4 w-4" aria-hidden /> Compare {scenarios.length} alternatives
-                </>
-              )}
-            </Button>
+            <CapabilityGate capability="canWriteFarms">
+              <Button
+                onClick={() => compare.mutate()}
+                disabled={compare.isPending || scenarios.some((s) => s.cropKeys.length === 0)}
+                data-tour="rotation-compare"
+                className={cn('uppercase', MONO_BTN)}
+              >
+                {compare.isPending ? (
+                  <>
+                    <span className="anim-blink h-1.5 w-1.5 rounded-full bg-primary-foreground" aria-hidden /> Scoring alternatives…
+                  </>
+                ) : (
+                  <>
+                    <Trophy className="h-4 w-4" aria-hidden /> Compare {scenarios.length} alternatives
+                  </>
+                )}
+              </Button>
+            </CapabilityGate>
             {scenarios.some((s) => s.cropKeys.length === 0) && (
               <p className="text-[11px] text-caution">Every scenario needs at least one crop.</p>
             )}

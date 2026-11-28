@@ -37,9 +37,8 @@ echo "deploy: $STAMP -> $VPS_USER@$VPS_HOST:$APP_DIR"
 
 # 1. Ship the source. Generated trees and local state stay on the workstation.
 tar -czf - -C "$ROOT" \
-  --exclude='./.git' --exclude='./.next' --exclude='./node_modules' \
   --exclude='./db/*.db*' --exclude='./download' --exclude='./test-results' \
-  --exclude='./tool-results' --exclude='./.env' --exclude='./*.log' \
+  --exclude='./tool-results' --exclude='./.env' --exclude='./.env.*' --exclude='./*.log' \
   . | remote "mkdir -p '$APP_DIR' && rm -rf '$APP_DIR/prisma/migrations' && tar -xzf - -C '$APP_DIR'"
 
 # 2. Backup, build, migrate, swap, restart and gate readiness atomically.
@@ -97,12 +96,15 @@ NODE_ENV=production /home/ubuntu/.bun/bin/bun run build
 
 # Request-scoped queries run as terrafield_app so RLS is enforced. Regenerated
 # every deploy from the current DATABASE_URL so password rotation cannot leave
-# a stale tenant role string behind.
+# a stale tenant role string behind. Never restart with a missing tenant URL.
 umask 077
-awk '{ if ($0 ~ /^DATABASE_URL=/) { v = substr($0, 14); sep = index(v, "?") ? "&" : "?"; print "TENANT_DATABASE_URL=" v sep "options=-c%20role%3Dterrafield_app" } else print }' .env > .env.tenant
+TENANT_TMP="$(mktemp .env.tenant.XXXXXX)"
+awk '{ if ($0 ~ /^TENANT_DATABASE_URL=/) next; if ($0 ~ /^DATABASE_URL=/) { v = substr($0, 14); sep = index(v, "?") ? "&" : "?"; print "TENANT_DATABASE_URL=" v sep "options=-c%20role%3Dterrafield_app" } else print }' .env > "$TENANT_TMP"
+[ "$(grep -c '^DATABASE_URL=' .env)" -eq 1 ] || { echo 'deploy: .env must contain exactly one DATABASE_URL' >&2; exit 2; }
+grep -q '^TENANT_DATABASE_URL=.*options=-c%20role%3Dterrafield_app' "$TENANT_TMP" || { echo 'deploy: tenant database URL generation failed' >&2; exit 2; }
+mv "$TENANT_TMP" .env.tenant
 chmod 600 .env.tenant
-[ -s .env.tenant ] || { echo 'deploy: tenant database URL generation failed' >&2; exit 2; }
-
+[ -s .env.tenant ] || { echo 'deploy: tenant database URL is empty' >&2; exit 2; }
 # Keep the installed unit in sync with the repository.
 sudo -n install -m 644 deploy/systemd/terrafield.service /etc/systemd/system/terrafield.service
 sudo -n systemctl daemon-reload

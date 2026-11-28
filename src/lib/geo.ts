@@ -24,6 +24,20 @@ export interface BoundaryRejection {
   reason: string;
 }
 
+export type FieldBoundaryGeometry =
+  | { type: 'Polygon'; coordinates: number[][][] }
+  | { type: 'MultiPolygon'; coordinates: number[][][][] };
+
+export interface ParsedFieldBoundary {
+  ok: true;
+  geometry: FieldBoundaryGeometry;
+  centroid: { lat: number; lon: number };
+  bbox: BoundingBox;
+  areaHa: number;
+  vertices: number;
+  polygons: number;
+}
+
 const MAX_VERTICES = 64;
 const MAX_AREA_HA = 50_000; // 500 km² sanity ceiling for the demo
 const EARTH_R = 6_378_137; // WGS84 equatorial radius (m)
@@ -97,6 +111,215 @@ export function parseBoundaryGeoJson(raw: string): ParsedBoundary | BoundaryReje
     areaHa: Number(areaHa.toFixed(2)),
     vertices: pts.length - 1,
   };
+}
+
+const MAX_FIELD_POLYGONS = 16;
+const MAX_FIELD_TOTAL_VERTICES = 512;
+
+interface GeoPoint { lat: number; lon: number }
+interface ValidatedRing { points: GeoPoint[]; areaHa: number }
+interface ValidatedPolygon { rings: ValidatedRing[]; areaHa: number; centroid: GeoPoint }
+
+/**
+ * Validate field boundaries without normalizing their shape. Farm boundaries
+ * keep their historical single-exterior contract; fields additionally support
+ * holes and MultiPolygon geometry. Features and legacy CRS members are rejected
+ * explicitly rather than silently extracted or rewritten.
+ */
+export function parseFieldBoundaryGeoJson(raw: string): ParsedFieldBoundary | BoundaryRejection {
+  let obj: unknown;
+  try { obj = JSON.parse(raw); } catch { return { ok: false, reason: 'GeoJSON is not valid JSON' }; }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, reason: 'GeoJSON must be an object' };
+  const record = obj as Record<string, unknown>;
+  if ('crs' in record) return { ok: false, reason: 'legacy CRS members are not supported; use WGS84 longitude/latitude' };
+  if (record.type !== 'Polygon' && record.type !== 'MultiPolygon') {
+    return { ok: false, reason: 'field boundary must be a bare GeoJSON Polygon or MultiPolygon geometry' };
+  }
+
+  const polygonCoordinates = record.type === 'Polygon' ? [record.coordinates] : record.coordinates;
+  if (!Array.isArray(polygonCoordinates) || polygonCoordinates.length === 0) {
+    return { ok: false, reason: 'boundary must contain at least one polygon' };
+  }
+  if (polygonCoordinates.length > MAX_FIELD_POLYGONS) {
+    return { ok: false, reason: `too many polygons (${polygonCoordinates.length}); maximum is ${MAX_FIELD_POLYGONS}` };
+  }
+
+  const polygons: ValidatedPolygon[] = [];
+  let totalVertices = 0;
+  for (let index = 0; index < polygonCoordinates.length; index++) {
+    const polygon = validatePolygon(polygonCoordinates[index], index);
+    if (!polygon.ok) return polygon;
+    totalVertices += polygon.vertices;
+    if (totalVertices > MAX_FIELD_TOTAL_VERTICES) {
+      return { ok: false, reason: `too many vertices; maximum is ${MAX_FIELD_TOTAL_VERTICES}` };
+    }
+    polygons.push(polygon.value);
+  }
+
+  for (let i = 0; i < polygons.length; i++) {
+    for (let j = i + 1; j < polygons.length; j++) {
+      if (polygonsOverlap(polygons[i], polygons[j])) {
+        return { ok: false, reason: `polygons ${i + 1} and ${j + 1} overlap or touch` };
+      }
+    }
+  }
+
+  const points = polygons.flatMap((polygon) => polygon.rings.flatMap((ring) => ring.points));
+  const bbox = bboxOf(points);
+  if (bbox.east - bbox.west > 180) {
+    return { ok: false, reason: 'boundaries crossing the antimeridian are not supported' };
+  }
+  const areaHa = polygons.reduce((sum, polygon) => sum + polygon.areaHa, 0);
+  if (areaHa <= 0) return { ok: false, reason: 'boundary has zero usable area' };
+  if (areaHa > MAX_AREA_HA) {
+    return { ok: false, reason: `boundary area ${(areaHa / 1000).toFixed(1)} km² exceeds the ${(MAX_AREA_HA / 1000).toFixed(0)} km² ceiling` };
+  }
+  const centroid = polygons.reduce((centroid, polygon) => ({
+    lat: centroid.lat + polygon.centroid.lat * polygon.areaHa,
+    lon: centroid.lon + polygon.centroid.lon * polygon.areaHa,
+  }), { lat: 0, lon: 0 });
+  centroid.lat /= areaHa;
+  centroid.lon /= areaHa;
+
+  return {
+    ok: true,
+    geometry: obj as FieldBoundaryGeometry,
+    centroid: { lat: Number(centroid.lat.toFixed(6)), lon: Number(centroid.lon.toFixed(6)) },
+    bbox,
+    areaHa: Number(areaHa.toFixed(2)),
+    vertices: totalVertices,
+    polygons: polygons.length,
+  };
+}
+
+function validatePolygon(raw: unknown, index: number):
+  | { ok: true; value: ValidatedPolygon; vertices: number }
+  | BoundaryRejection {
+  const label = `polygon ${index + 1}`;
+  if (!Array.isArray(raw) || raw.length === 0 || !Array.isArray(raw[0])) {
+    return { ok: false, reason: `${label} must have at least one ring array` };
+  }
+  const rings: ValidatedRing[] = [];
+  let vertices = 0;
+  for (let ringIndex = 0; ringIndex < raw.length; ringIndex++) {
+    const ring = validateRing(raw[ringIndex], `${label} ring ${ringIndex + 1}`);
+    if (!ring.ok) return ring;
+    rings.push(ring.value);
+    vertices += ring.value.points.length;
+  }
+  const exterior = rings[0];
+  for (let ringIndex = 1; ringIndex < rings.length; ringIndex++) {
+    const hole = rings[ringIndex];
+    if (hole.areaHa >= exterior.areaHa) return { ok: false, reason: `${label} hole ${ringIndex} is larger than its exterior ring` };
+    if (ringsIntersect(exterior, hole) || !hole.points.every((point) => pointInRing(point, exterior.points))) {
+      return { ok: false, reason: `${label} hole ${ringIndex} must be fully inside the exterior ring` };
+    }
+    for (let other = 1; other < ringIndex; other++) {
+      if (ringsIntersect(rings[other], hole) || hole.points.some((point) => pointInRing(point, rings[other].points))) {
+        return { ok: false, reason: `${label} holes must not overlap or touch` };
+      }
+    }
+  }
+  const areaHa = rings.reduce((sum, ring, ringIndex) => sum + (ringIndex === 0 ? ring.areaHa : -ring.areaHa), 0);
+  if (areaHa <= 0) return { ok: false, reason: `${label} has no usable area after holes are excluded` };
+  return { ok: true, value: { rings, areaHa, centroid: centroidOf(exterior.points) }, vertices };
+}
+
+function validateRing(raw: unknown, label: string): { ok: true; value: ValidatedRing } | BoundaryRejection {
+  if (!Array.isArray(raw)) return { ok: false, reason: `${label} must be an array of positions` };
+  if (raw.length < 4) return { ok: false, reason: `${label} needs at least 4 positions` };
+  if (raw.length - 1 > MAX_VERTICES) return { ok: false, reason: `${label} has too many vertices; maximum is ${MAX_VERTICES}` };
+  const points: GeoPoint[] = [];
+  const seen = new Set<string>();
+  for (let index = 0; index < raw.length; index++) {
+    const position = raw[index];
+    if (!Array.isArray(position) || (position.length !== 2 && position.length !== 3)) {
+      return { ok: false, reason: `${label} position ${index + 1} must be [lon, lat] or [lon, lat, altitude]` };
+    }
+    if (position.some((value) => typeof value !== 'number' || !Number.isFinite(value))) {
+      return { ok: false, reason: `${label} position ${index + 1} contains a non-finite or non-numeric coordinate` };
+    }
+    const [lon, lat] = position;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      return { ok: false, reason: `${label} position ${index + 1} is outside longitude/latitude bounds` };
+    }
+    if (index < raw.length - 1) {
+      const key = `${lon},${lat}`;
+      if (seen.has(key)) return { ok: false, reason: `${label} contains duplicate vertices` };
+      seen.add(key);
+    }
+    points.push({ lat, lon });
+  }
+  const first = raw[0] as unknown[];
+  const last = raw[raw.length - 1] as unknown[];
+  if (first.length !== last.length || first.some((value, index) => value !== last[index])) {
+    return { ok: false, reason: `${label} is not closed; first and last positions must match` };
+  }
+  if (ringSelfIntersects(points)) return { ok: false, reason: `${label} self-intersects` };
+  const areaHa = polygonAreaHa(points);
+  if (areaHa <= 0) return { ok: false, reason: `${label} has zero area` };
+  return { ok: true, value: { points, areaHa } };
+}
+
+function ringSelfIntersects(points: GeoPoint[]): boolean {
+  const count = points.length - 1;
+  for (let i = 0; i < count; i++) {
+    for (let j = i + 1; j < count; j++) {
+      if (Math.abs(i - j) <= 1 || (i === 0 && j === count - 1)) continue;
+      if (segmentsTouch(points[i], points[(i + 1) % count], points[j], points[(j + 1) % count])) return true;
+    }
+  }
+  return false;
+}
+
+function ringsIntersect(a: ValidatedRing, b: ValidatedRing): boolean {
+  for (let i = 0; i < a.points.length - 1; i++) {
+    for (let j = 0; j < b.points.length - 1; j++) {
+      if (segmentsTouch(a.points[i], a.points[i + 1], b.points[j], b.points[j + 1])) return true;
+    }
+  }
+  return false;
+}
+
+function polygonsOverlap(a: ValidatedPolygon, b: ValidatedPolygon): boolean {
+  for (const aRing of a.rings) for (const bRing of b.rings) if (ringsIntersect(aRing, bRing)) return true;
+  const insidePolygon = (point: GeoPoint, polygon: ValidatedPolygon) =>
+    pointInRing(point, polygon.rings[0].points) && !polygon.rings.slice(1).some((hole) => pointInRing(point, hole.points));
+  return a.rings[0].points.some((point) => insidePolygon(point, b)) || b.rings[0].points.some((point) => insidePolygon(point, a));
+}
+
+function pointInRing(point: GeoPoint, ring: GeoPoint[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i];
+    const b = ring[j];
+    if (pointOnSegment(point, a, b)) return true;
+    const crosses = (a.lat > point.lat) !== (b.lat > point.lat) &&
+      point.lon < ((b.lon - a.lon) * (point.lat - a.lat)) / (b.lat - a.lat) + a.lon;
+    if (crosses) inside = !inside;
+  }
+  return inside;
+}
+
+function pointOnSegment(point: GeoPoint, a: GeoPoint, b: GeoPoint): boolean {
+  const cross = (point.lat - a.lat) * (b.lon - a.lon) - (point.lon - a.lon) * (b.lat - a.lat);
+  return Math.abs(cross) < 1e-12 &&
+    point.lon >= Math.min(a.lon, b.lon) && point.lon <= Math.max(a.lon, b.lon) &&
+    point.lat >= Math.min(a.lat, b.lat) && point.lat <= Math.max(a.lat, b.lat);
+}
+
+function segmentsTouch(a: GeoPoint, b: GeoPoint, c: GeoPoint, d: GeoPoint): boolean {
+  const orientation = (p: GeoPoint, q: GeoPoint, r: GeoPoint) =>
+    (q.lat - p.lat) * (r.lon - p.lon) - (q.lon - p.lon) * (r.lat - p.lat);
+  const o1 = orientation(a, b, c);
+  const o2 = orientation(a, b, d);
+  const o3 = orientation(c, d, a);
+  const o4 = orientation(c, d, b);
+  if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return true;
+  return (Math.abs(o1) < 1e-12 && pointOnSegment(c, a, b)) ||
+    (Math.abs(o2) < 1e-12 && pointOnSegment(d, a, b)) ||
+    (Math.abs(o3) < 1e-12 && pointOnSegment(a, c, d)) ||
+    (Math.abs(o4) < 1e-12 && pointOnSegment(b, c, d));
 }
 
 function hasSelfIntersection(pts: { lat: number; lon: number }[]): boolean {

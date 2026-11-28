@@ -13,7 +13,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -34,7 +38,7 @@ jobs:
         run: |
           rsync -az --delete \
             --exclude='.git' --exclude='node_modules' --exclude='.next' \
-            --exclude='.env' --exclude='db/*.db' --exclude='*.log' --exclude='download' \
+            --exclude='.env*' --exclude='db/*.db' --exclude='*.log' --exclude='download' \
             -e "ssh -i ~/.ssh/vps -p ${{ secrets.VPS_PORT }}" \
             ./ "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:/home/ubuntu/ai-azimara-terrafield/"
           rsync -az \

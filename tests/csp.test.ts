@@ -14,6 +14,7 @@ describe('CSP enforcement', () => {
     expect(policy).toContain("frame-ancestors 'none'");
     expect(policy).toContain("worker-src 'self' blob:");
     expect(policy).toContain('report-uri /api/v1/csp-report');
+    expect(policy).toContain("connect-src 'self' https://cloudflareinsights.com https://gibs.earthdata.nasa.gov");
     // Static pages cannot carry a per-request nonce; inline scripts stay
     // allowed and that residual risk is documented in LIMITATIONS.
     expect(policy).toContain("script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com");

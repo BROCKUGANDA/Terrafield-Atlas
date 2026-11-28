@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { apiHandler, decodeCursor, encodeCursor, jsonResponse, paginationSchema, parseBody } from '@/lib/api/helpers';
-import { aggregateAnnual, analyzeTrend } from '@/lib/stats/analyze';
+import { aggregateAnnual, analyzeTrend, applyTrendFdr } from '@/lib/stats/analyze';
 import { rainfallMonthlyStats, thermalMonthlyStats } from '@/lib/ingest/power';
 import { POWER_VARIABLES } from '@/lib/types';
 import type { ObservationPoint, VariableKey } from '@/lib/types';
@@ -28,9 +28,15 @@ export const GET = apiHandler(async (req, { correlationId }) => {
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: query.limit + 1,
     ...(query.cursor ? { cursor: { id: decodeCursor(query.cursor) }, skip: 1 } : {}),
-    select: { id: true, title: true, format: true, farmId: true, createdAt: true },
+    select: { id: true, format: true, farmId: true, createdAt: true, farm: { select: { name: true } } },
   });
-  const page = rows.slice(0, query.limit);
+  const page = rows.slice(0, query.limit).map((row) => ({
+    id: row.id,
+    title: row.farm ? `${row.farm.name} — evidence assessment` : 'Evidence assessment',
+    format: row.format,
+    farmId: row.farmId,
+    createdAt: row.createdAt,
+  }));
   return jsonResponse({ reports: page, nextCursor: rows.length > query.limit ? encodeCursor(page[page.length - 1].id) : null }, { correlationId });
 });
 
@@ -38,6 +44,7 @@ export const POST = apiHandler(async (req, { correlationId }) => {
   const parsed = await parseBody(req, bodySchema);
   if (!parsed.ok) return parsed.res;
   const { farmId } = parsed.data;
+  const context = await resolveTenantContext(req);
 
   const farm = await db.farm.findUnique({
     where: { id: farmId },
@@ -75,14 +82,7 @@ export const POST = apiHandler(async (req, { correlationId }) => {
       points: byVar.get(v)!, periodStart: periodStart ?? '', periodEnd: periodEnd ?? '',
     });
   });
-  const pValues = prelim.map((r) => (r.pValue === null ? 1 : r.pValue));
-  const trendResults = prelim.map((r, i) =>
-    r.pValue === null ? r : analyzeTrend({
-      variable: r.variable, label: r.label, unit: r.unit,
-      points: byVar.get(r.variable)!, periodStart: periodStart ?? '', periodEnd: periodEnd ?? '',
-      allPValues: pValues, pIndex: i,
-    }),
-  );
+  const trendResults = applyTrendFdr(prelim);
   const annual = Object.fromEntries(trendResults.map((r) => [r.variable, aggregateAnnual(r.variable, byVar.get(r.variable) ?? [])]));
 
   const scope = farm.ownerId ? farmId : undefined;
@@ -92,11 +92,30 @@ export const POST = apiHandler(async (req, { correlationId }) => {
   const measured = soil.find((t) => t.source === 'laboratory') ?? soil.find((t) => t.source === 'farmer') ?? null;
   const soilgrids = soil.find((t) => t.source === 'soilgrids') ?? null;
 
-  // Provider request rows have no tenant attribution and contain coordinates.
-  const requestLogs: ApiRequestLog[] = [];
+  // Request logs are usable only when the farm and caller share an explicit
+  // organization scope. Personal/public provider calls are unattributed and
+  // may contain coordinates, so they are never implied as farm evidence.
+  const authorizedOrganizationId = farm.organizationId && farm.organizationId === context.organizationId
+    ? farm.organizationId
+    : null;
+  const requestLogs: ApiRequestLog[] = authorizedOrganizationId
+    ? await db.apiRequestLog.findMany({
+        where: { organizationId: authorizedOrganizationId },
+        orderBy: { retrievedAt: 'desc' },
+        take: 100,
+      })
+    : [];
+  const provenanceUnavailable = requestLogs.length > 0
+    ? null
+    : {
+        reason: authorizedOrganizationId
+          ? 'No organization-attributed provider request logs are available for this report.'
+          : 'Provider request logs are not attributable to this farm and caller, so private coordinates and request details are withheld.',
+      };
 
   const report = {
     generatedAt: new Date().toISOString(),
+    testedHypotheses: trendResults.filter((result) => result.pValue !== null).length,
     farm: {
       id: farm.id,
       name: farm.name,
@@ -160,19 +179,26 @@ export const POST = apiHandler(async (req, { correlationId }) => {
       fullResult: JSON.parse(s.scoresJson),
       createdAt: s.createdAt,
     })),
-    provenance: requestLogs.map((l) => ({
-      provider: l.provider,
-      datasetId: l.datasetId,
-      operation: l.operation,
-      status: l.status,
-      ok: l.ok,
-      latencyMs: l.latencyMs,
-      retrievedAt: l.retrievedAt,
-      requestUrl: l.requestUrl,
+    provenance: requestLogs.map((log) => ({
+      id: log.id,
+      provider: log.provider,
+      datasetId: log.datasetId,
+      operation: log.operation,
+      status: log.status,
+      ok: log.ok,
+      latencyMs: log.latencyMs,
+      retrievedAt: log.retrievedAt,
+      requestUrl: log.requestUrl,
+      correlationId: log.correlationId,
     })),
+    provenanceScope: authorizedOrganizationId ? 'organization' as const : 'unavailable' as const,
+    provenanceUnavailable,
+    provenanceNote: authorizedOrganizationId
+      ? 'Provider requests are attributed to the farm organization, not to an individual farm. Stored observations retain their dataset versions separately.'
+      : 'No authorized provider-request ledger is attached. Environmental dataset versions come from the stored observations themselves.',
     methodology: {
       trendEngine:
-        'Daily observations aggregated to complete months (≥ 20 valid days; precipitation summed, others averaged). Seasonal Mann-Kendall (Hirsch & Slack 1984) across 12 calendar months with tie-corrected variance; Theil-Sen seasonal slope (median of pooled within-month pairwise slopes) with Sen-rank 95% CI; Hamed-Rao (1998) lag-1 variance inflation applied when deseasonalized lag-1 autocorrelation exceeds the ±2/√n white-noise bound; Benjamini-Hochberg FDR across the variables analysed together; minimum 8 full years required before any significance claim; anomalies = monthly z-scores ≥ 2σ against the hold-out climatology.',
+        'Daily observations are aggregated to complete months (precipitation summed, others averaged). Trend inference uses only full calendar years inside the requested period with all 12 usable months, each requiring at least 20 valid days. Hirsch-Slack seasonal Mann-Kendall is uncorrected for serial correlation; slopes use elapsed-time Theil-Sen with Sen-rank 95% confidence intervals. An exact within-month one-year rank-correlation diagnostic is reported as a limitation, not used as an inexact seasonal Hamed-Rao correction. At least 8 complete years and 8 observations per calendar month are required before a significance claim; Benjamini-Hochberg adjusted p-values determine significance across tested variables.',
       rotationEngine:
         'Deterministic multi-criteria scoring over: family-sequence compatibility, legume N contribution, water-demand compatibility (FAO I&D Paper 33 ranges vs POWER rainfall climatology), seasonal thermal feasibility, nutrient-balance sequence rules, crop diversity, soil pH/texture suitability, staple presence, economics (honest not-assessed). Missing inputs remove criteria from scoring and reduce confidence instead of counting as zero. Rule citations: FAO 1979; FAO 2016; Karlen et al. 1994; FAO EcoCrop ranges.',
       honestyRules: [
@@ -180,21 +206,20 @@ export const POST = apiHandler(async (req, { correlationId }) => {
         'Missing data is never imputed; it is counted and surfaced.',
         'No yield or profit prediction is made anywhere in the product.',
         'Modeled SoilGrids values never silently substitute measured soil tests.',
-        'Every observation traces to a provider request with a retrieval timestamp.',
+        'Stored observations retain dataset versions; provider-request evidence is attached only when tenant attribution authorizes it.',
       ],
     },
     limitations: [
       'NASA POWER values are reanalysis grid-cell estimates (0.5°×0.625°, LST day boundaries), not farm microclimate.',
       'MOD13Q1 NDVI and SMAP L4 soil moisture are served as GIBS colormap visualizations; quantitative per-pixel series with QA flags require Earthdata credentials not configured in this deployment.',
       'VIIRS fire detections miss fires that start and end between the ~twice-daily overpasses, and clouds block detection.',
-      'FIRMS CSV API is reachable from this deployment (host probed live); fire data is served from the live GIBS VIIRS stream (same detections).',
+      'FIRMS reachability is not inferred by this report. Current provider reachability is shown separately in Evidence & Provenance and System Health from live probes.',
       'SoilGrids is a 250 m modeled surface; treat as indicative until a laboratory test confirms.',
       'The rotation engine compares documented requirements against evidence; it does not model local pest pressure, markets, labor, or varieties.',
     ],
   };
 
   if (parsed.data.persist) {
-    const context = await resolveTenantContext(req);
     if (!context.userId) return jsonResponse({ error: { code: 'AUTH_REQUIRED', message: 'sign in to persist a report', correlationId } }, { status: 401, correlationId });
     requirePermission(context, 'report.create');
     const stored = await withQuotaGuard(context, 'reports_per_month', async () => {
@@ -203,7 +228,6 @@ export const POST = apiHandler(async (req, { correlationId }) => {
           organizationId: context.organizationId ?? farm.organizationId,
           ownerId: context.userId,
           farmId: farm.id,
-          title: `${farm.name} — evidence assessment`,
           format: 'json',
           contentJson: JSON.stringify(report),
           provenanceJson: JSON.stringify({ datasetVersions: report.environmentalRecord.datasetVersions, generatedAt: report.generatedAt, correlationId, methodology: report.methodology }),

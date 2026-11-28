@@ -10,6 +10,7 @@ const eslintConfig = [
       "node_modules/**",
       ".next/**",
       "out/**",
+      ".gitnexus/**",
       "build/**",
       "next-env.d.ts",
       "examples/**",

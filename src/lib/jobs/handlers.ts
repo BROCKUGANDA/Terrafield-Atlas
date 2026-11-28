@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 import { ingestPowerForLocation } from '@/lib/ingest/power';
-import { analyzeTrend, aggregateAnnual } from '@/lib/stats/analyze';
+import { analyzeTrend, applyTrendFdr, aggregateAnnual } from '@/lib/stats/analyze';
 import { POWER_VARIABLES } from '@/lib/types';
 import type { ObservationPoint, VariableKey } from '@/lib/types';
 import { fetchFiresForDate, persistFireDetections, FIRE_ARCHIVE_START } from '@/lib/adapters/gibsFires';
@@ -173,7 +173,7 @@ const handleTrends: JobHandler = async (ctx) => {
   const periodEnd = rows[rows.length - 1].obsDate.toISOString().slice(0, 10);
 
   await ctx.checkpoint();
-  const prelim = variables
+  const results = applyTrendFdr(variables
     .filter((variable) => byVar.has(variable))
     .map((variable) => {
       const meta = POWER_VARIABLES.find((candidate) => candidate.key === variable)!;
@@ -185,22 +185,8 @@ const handleTrends: JobHandler = async (ctx) => {
         periodStart,
         periodEnd,
       });
-    });
-  const pValues = prelim.map((result) => (result.pValue === null ? 1 : Math.min(1, Math.max(0, result.pValue))));
-  const results = prelim.map((result, index) =>
-    result.pValue === null
-      ? result
-      : analyzeTrend({
-          variable: result.variable,
-          label: result.label,
-          unit: result.unit,
-          points: byVar.get(result.variable)!,
-          periodStart,
-          periodEnd,
-          allPValues: pValues,
-          pIndex: index,
-        }),
-  );
+    }));
+  const testedHypotheses = results.filter((result) => result.pValue !== null).length;
 
   await ctx.checkpoint();
   // Persistence only — no provider call inside the transaction.
@@ -226,7 +212,7 @@ const handleTrends: JobHandler = async (ctx) => {
           ciLower: result.ciLower,
           ciUpper: result.ciUpper,
           resultJson: JSON.stringify(result),
-          ruleVersion: 'trend-engine/2026.11-r1',
+          ruleVersion: 'trend-engine/2026.11-r2',
         },
       });
     }
@@ -243,8 +229,7 @@ const handleTrends: JobHandler = async (ctx) => {
     observationCount: rows.length,
     datasetVersions: [...new Set(rows.map((row) => row.datasetVersion))],
     multipleTesting: {
-      method: 'Benjamini-Hochberg FDR across requested variables',
-      testedHypotheses: pValues.length,
+      testedHypotheses,
     },
     results,
     annualSeries: annual,

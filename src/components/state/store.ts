@@ -20,7 +20,14 @@ export type ViewKey =
   | 'intelligence'
   | 'sources'
   | 'admin'
-  | 'settings';
+  | 'settings'
+  | 'community'
+  | 'response'
+  | 'offline'
+  | 'food'
+  | 'water'
+  | 'impact'
+  | 'hazards';
 
 export interface SelectedLocation {
   lat: number;

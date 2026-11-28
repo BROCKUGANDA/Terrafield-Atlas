@@ -104,6 +104,23 @@ describe('theilSenSlope + confidence', () => {
     const x = [1, 3, 5, 7, 9, 11, 13, 15];
     expect(theilSenSlope(x)).toBeCloseTo(2, 10);
   });
+  test('uses actual elapsed-year differences instead of array indices', () => {
+    const values = [0, 5, 20];
+    const years = [2000, 2001, 2004];
+    // Every actual-year pairwise slope is 5. Legacy index-based slopes are
+    // 5, 10 and 15, whose median is unambiguously 10.
+    expect(theilSenSlope(values, years)).toBe(5);
+    expect(theilSenSlope(values)).toBe(10);
+  });
+  test('confidence interval uses the same elapsed-time slopes', () => {
+    const values = [0, 20, 50];
+    const years = [2000, 2005, 2010];
+    const slope = theilSenSlope(values, years);
+    const ci = theilSenConfidence(values, tieCorrectedVariance(values), 0.95, years);
+    expect(slope).toBe(5);
+    expect(ci.lower).toBeLessThan(slope);
+    expect(ci.upper).toBeGreaterThan(slope);
+  });
   test('robust to a single outlier (median property)', () => {
     const x = [1, 2, 3, 4, 5, 6, 7, 100];
     // most pairwise slopes are 1; the median must stay 1
@@ -128,21 +145,20 @@ describe('seasonalMannKendall', () => {
         seasons[m].push(m === 2 ? 10 + y * 2 : 50);
       }
     }
-    const r = seasonalMannKendall(seasons);
+    const years = seasons.map((values) => values.map((_, i) => 2000 + i));
+    const r = seasonalMannKendall(seasons, years);
     expect(r.S).toBeGreaterThan(0);
     expect(r.pValue).toBeLessThan(0.05);
-    // Hirsch's seasonal Sen slope pools ALL within-season pairwise slopes:
-    // 11 constant months contribute zero slopes, so the pooled median is 0.
-    // The trend is detected via S; the magnitude estimate stays honest.
-    expect(r.slopePerStep).toBe(0);
+    // Eleven constant months contribute zero slopes, so the pooled median is 0.
+    expect(r.slopePerYear).toBe(0);
   });
   test('pure seasonal cycle with no year-over-year change → no trend, no crash', () => {
-    // classic trap: strong seasonality, zero trend (all values perfectly tied per month)
     const seasons: number[][] = Array.from({ length: 12 }, (_, m) => {
       const base = 100 * Math.sin(((m + 1) / 12) * 2 * Math.PI);
       return Array.from({ length: 12 }, () => Number(base.toFixed(2)));
     });
-    const r = seasonalMannKendall(seasons);
+    const years = seasons.map((values) => values.map((_, i) => 2000 + i));
+    const r = seasonalMannKendall(seasons, years);
     expect(r.S).toBe(0);
     expect(r.Z).toBe(0);
     expect(r.pValue).toBe(1);
@@ -150,9 +166,28 @@ describe('seasonalMannKendall', () => {
   test('all months increasing → pooled slope equals within-month increment', () => {
     const seasons: number[][] = Array.from({ length: 12 }, () => []);
     for (let y = 0; y < 10; y++) for (let m = 0; m < 12; m++) seasons[m].push(100 + y * 3);
-    const r = seasonalMannKendall(seasons);
-    expect(r.slopePerStep).toBeCloseTo(3, 6);
+    const years = seasons.map((values) => values.map((_, i) => 2000 + i));
+    const r = seasonalMannKendall(seasons, years);
+    expect(r.slopePerYear).toBeCloseTo(3, 6);
     expect(r.pValue).toBeLessThan(0.001);
+  });
+  test('irregular missing years retain elapsed-time slopes and lag pairs', () => {
+    const years = [2000, 2003, 2007, 2010];
+    const values = years.map((year) => 100 + (year - 2000) * 2);
+    const r = seasonalMannKendall([values, values], [years, years]);
+    expect(r.slopePerYear).toBe(2);
+    expect(r.lag1PairCount).toBe(0);
+    expect(r.lag1RhoRanks).toBeNull();
+  });
+  test('lag-1 diagnostic uses detrended ranks and exact one-year pairs, including negative rho', () => {
+    const years = [2000, 2001, 2005, 2006];
+    const values = [0, 2, 1, 3];
+    const r = seasonalMannKendall([values, values], [years, years]);
+    // Sen slope = 0.35; detrended ranks = [2, 4, 1, 3]. Only 2000→2001
+    // and 2005→2006 are lag-1 pairs, giving (-0.75 - 0.75) / 5 = -0.3.
+    expect(r.lag1RhoRanks).toBeCloseTo(-0.3, 10);
+    expect(r.lag1PairCount).toBe(4);
+    expect(r.pValue).toBeCloseTo(2 * (1 - normalCdf(Math.abs(r.Z))), 12);
   });
 });
 

@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { HudPanel, StatusPill, CoordReadout } from '@/components/ui-mc/kit';
+import { useCapabilities } from '@/components/system/capability-gate';
 import { EmptyState } from '@/components/system/query-state';
 import { SweepLoader } from '@/components/system/skeletons';
 import { Bell, BellRing, CalendarClock, ClipboardList, Clock, Loader2, Plus, RadioTower, Trash2, Pencil, MapPin, ShieldAlert, CheckCircle2, History, Timer } from 'lucide-react';
@@ -135,6 +136,9 @@ function DayBars({ perDay }: { perDay: { date: string; total: number; qualifying
 }
 
 export function FireWatchlistsSection() {
+  const capabilities = useCapabilities();
+  const canWrite = capabilities.data?.canWriteFarms === true;
+  const canEvaluate = capabilities.data?.canRunAnalysis === true;
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { location, setLocation, setView } = useSession();
@@ -364,26 +368,30 @@ export function FireWatchlistsSection() {
                 {summary.total} list · {summary.alerting} alert · {summary.watch} watch · {summary.clear} clear · {summary.unverified} unverified
               </span>
             )}
-            <Button
-              size="sm"
-              className="h-8 font-mono text-[11px] uppercase tracking-wide-mc"
-              onClick={() => {
-                if (!creating) {
-                  setForm((current) => ({
-                    ...current,
-                    label: location.label,
-                    lat: Number(location.lat.toFixed(4)),
-                    lon: Number(location.lon.toFixed(4)),
-                    name: current.name || `${location.country ?? 'Region'} — fire watch`,
-                  }));
-                }
-                setCreating((v) => !v);
-              }}
-              aria-expanded={creating}
-              aria-controls="watchlist-create-form"
-            >
-              {creating ? <>Close form</> : <><Plus className="h-3.5 w-3.5" aria-hidden /> New watchlist</>}
-            </Button>
+            {canWrite ? (
+              <Button
+                size="sm"
+                className="h-8 font-mono text-[11px] uppercase tracking-wide-mc"
+                onClick={() => {
+                  if (!creating) {
+                    setForm((current) => ({
+                      ...current,
+                      label: location.label,
+                      lat: Number(location.lat.toFixed(4)),
+                      lon: Number(location.lon.toFixed(4)),
+                      name: current.name || `${location.country ?? 'Region'} — fire watch`,
+                    }));
+                  }
+                  setCreating((v) => !v);
+                }}
+                aria-expanded={creating}
+                aria-controls="watchlist-create-form"
+              >
+                {creating ? <>Close form</> : <><Plus className="h-3.5 w-3.5" aria-hidden /> New watchlist</>}
+              </Button>
+            ) : (
+              <span className="text-[10px] text-faint">Watchlist changes require farm-write permission</span>
+            )}
           </div>
         </div>
 
@@ -404,7 +412,7 @@ export function FireWatchlistsSection() {
         )}
 
         {/* Create form */}
-        {creating && (
+        {creating && canWrite && (
           <form
             id="watchlist-create-form"
             className="grid gap-3 rounded-sm border border-edge bg-panel-2/40 p-3.5"
@@ -585,6 +593,8 @@ export function FireWatchlistsSection() {
               key={w.id}
               w={w}
               evaluating={pending[w.id] !== undefined}
+              canEvaluate={canEvaluate}
+              canEdit={canWrite}
               pendingKind={pending[w.id]?.kind ?? null}
               onEvaluate={() => evaluate.mutate({ id: w.id })}
               onBacktest={(end) => evaluate.mutate({ id: w.id, end })}
@@ -645,11 +655,13 @@ export function FireWatchlistsSection() {
 }
 
 function WatchlistCard({
-  w, evaluating, pendingKind, onEvaluate, onBacktest, editing, editForm, onEditOpen, onEditChange, onEditSubmit, editPending, onDelete, deletePending, onFocus, onShowLedger,
+  w, evaluating, pendingKind, canEvaluate, canEdit, onEvaluate, onBacktest, editing, editForm, onEditOpen, onEditChange, onEditSubmit, editPending, onDelete, deletePending, onFocus, onShowLedger,
 }: {
   w: WatchlistRow;
   evaluating: boolean;
   pendingKind: 'live' | 'backtest' | null;
+  canEvaluate: boolean;
+  canEdit: boolean;
   onEvaluate: () => void;
   onBacktest: (end: string) => void;
   editing: boolean;
@@ -838,7 +850,7 @@ function WatchlistCard({
       )}
 
       {/* Edit form */}
-      {editing && (
+      {editing && canEdit && (
         <div className="grid gap-2.5 rounded-sm border border-edge bg-panel-2/40 p-3">
           <div className="flex flex-wrap items-end gap-2">
             <Field label="Name" className="min-w-40 flex-1">
@@ -952,19 +964,22 @@ function WatchlistCard({
 
       {/* Actions */}
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          onClick={onEvaluate}
-          disabled={evaluating}
-          className={cn('h-8 font-mono text-[11px] uppercase tracking-wide-mc', w.lastStatus === 'alert' && 'bg-crit/90 hover:bg-crit')}
-          aria-label={`Evaluate watchlist ${w.name} live from the GIBS VIIRS archive`}
-        >
-          {pendingKind === 'live' ? (
-            <><Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> Evaluating…</>
-          ) : (
-            <>{statusIcon} Evaluate now</>
-          )}
-        </Button>
+        {canEvaluate && (
+          <Button
+            size="sm"
+            onClick={onEvaluate}
+            disabled={evaluating}
+            className={cn('h-8 font-mono text-[11px] uppercase tracking-wide-mc', w.lastStatus === 'alert' && 'bg-crit/90 hover:bg-crit')}
+            aria-label={`Evaluate watchlist ${w.name} live from the GIBS VIIRS archive`}
+          >
+            {pendingKind === 'live' ? (
+              <><Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> Evaluating…</>
+            ) : (
+              <>{statusIcon} Evaluate now</>
+            )}
+          </Button>
+        )}
+        {canEvaluate && (
         <Popover>
           <PopoverTrigger asChild>
             <Button
@@ -1030,6 +1045,7 @@ function WatchlistCard({
             </div>
           </PopoverContent>
         </Popover>
+        )}
         <Button
           variant="outline"
           size="sm"
@@ -1149,15 +1165,18 @@ function WatchlistCard({
             </div>
           </PopoverContent>
         </Popover>
-        <Button variant="outline" size="sm" className="h-8 border-edge bg-transparent font-mono text-[11px] uppercase tracking-wide-mc text-dim hover:text-ink" onClick={onEditOpen} aria-expanded={editing}>
-          <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
-        </Button>
+        {canEdit && (
+          <Button variant="outline" size="sm" className="h-8 border-edge bg-transparent font-mono text-[11px] uppercase tracking-wide-mc text-dim hover:text-ink" onClick={onEditOpen} aria-expanded={editing}>
+            <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
+          </Button>
+        )}
         <Button variant="outline" size="sm" className="h-8 border-edge bg-transparent font-mono text-[11px] uppercase tracking-wide-mc text-dim hover:text-ink" onClick={onFocus}>
           <MapPin className="h-3.5 w-3.5" aria-hidden /> Set console location
         </Button>
         <Button variant="outline" size="sm" className="h-8 border-edge bg-transparent font-mono text-[11px] uppercase tracking-wide-mc text-dim hover:text-ink" onClick={onShowLedger}>
           <ShieldAlert className="h-3.5 w-3.5" aria-hidden /> Map region
         </Button>
+        {canEdit && (
         <AlertDialog>
           <AlertDialogTrigger asChild>
             <Button
@@ -1191,6 +1210,7 @@ function WatchlistCard({
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+        )}
         {w.lastStatus === 'alert' && (
           <span className="telemetry flex items-center gap-1.5 text-[10px] uppercase tracking-wide-mc text-crit" role="status">
             <BellRing className="h-3 w-3 anim-blink" aria-hidden /> alerting

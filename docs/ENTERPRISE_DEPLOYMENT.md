@@ -5,8 +5,8 @@ This overlay layers the enterprise product services onto the production-scale ba
 ## Services added
 
 - `raster`: private FastAPI/Rasterio service for GeoTIFF, NetCDF, and Zarr ZIP statistics.
-- Web replicas run as PostgreSQL role `terrafield_app` so RLS policies apply to user-facing queries.
-- Migrations, job worker, scheduler, and outbox worker retain the owner role because they process cross-tenant work.
+- Web replicas retain the owner `DATABASE_URL` for auth/bootstrap and also receive restricted `TENANT_DATABASE_URL`; request-scoped queries switch to `terrafield_app` so RLS policies apply.
+- Migrations, job worker, scheduler, and outbox worker retain only the owner role because they process cross-tenant work.
 
 ## Required secrets
 
@@ -36,13 +36,13 @@ docker compose -f compose.yaml -f compose.enterprise.yml exec raster python -c "
 
 ## RLS behavior
 
-The migration creates `terrafield_app` with no login password. The web URL uses PostgreSQL `options=-c role=terrafield_app`; each request sets transaction-local `app.user_id` and `app.organization_id`. Policies permit public rows, personal owner rows, and active organization membership rows. Anonymous requests see only public rows.
+The migration creates `terrafield_app` with no login password. The overlay keeps the owner `DATABASE_URL` and adds a `TENANT_DATABASE_URL` with PostgreSQL `options=-c role=terrafield_app`; each request sets transaction-local `app.user_id` and `app.organization_id`. Policies permit public rows, personal owner rows, and active organization membership rows. Anonymous requests see only public rows.
 
-Cross-tenant database behavior is verified by `tests/rls.integration.ts`, which switches to `terrafield_app` and asserts that foreign rows are invisible and cross-tenant writes affect zero rows.
+Cross-tenant database behavior is verified by `tests/rls.integration.ts` and `tests/tenant-rls.integration.ts`. CI runs both, Python raster/dataset unit tests, and a raster image save/load plus module-import smoke test. Deployment consumes the reusable CI workflow and cannot start until every verification job succeeds.
 
 ## Operator handoff
 
-`scripts/deploy-vps.sh` performs the host deploy used by production: it ships the source over SSH, takes a checksummed `pg_dump` of the PostgreSQL container, runs `bun install --frozen-lockfile`, Prisma generate/migrate, the production build, restarts `terrafield.service`, and gates on `/api/v1/readyz`. Any failure after the previous build was set aside restores it and restarts the service. The Compose overlay remains the alternative for a container-only deployment (`deploy/scripts/release.sh`).
+`scripts/deploy-vps.sh` performs the host deploy used by production: it excludes every `.env*` file from transfer, takes a checksummed `pg_dump` of the PostgreSQL container, regenerates and validates `.env.tenant` from the owner URL before restarting, runs Bun install/generate/build/migrate, and gates on `/api/v1/readyz`. Any failure after the previous build was set aside restores it and restarts the service. The Compose overlay remains the alternative for a container-only deployment (`deploy/scripts/release.sh`), which performs the same tenant-file validation before starting services.
 
 Required environment variables: `VPS_HOST`, `VPS_PORT`, `VPS_USER`, `VPS_SSH_KEY`, `NEXTAUTH_SECRET`, `POSTGRES_PASSWORD`, `DOMAIN`, and `GRAFANA_ADMIN_PASSWORD`. Provide them through the platform secret mechanism, not a chat message or committed file.
 

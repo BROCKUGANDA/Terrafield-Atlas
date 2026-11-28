@@ -377,6 +377,27 @@ if (process.env.TERRAFIELD_ENTERPRISE_TEST_WORKER !== '1') {
     expect(replayed.status).toBe(400);
   });
 
+  test('an invitation email mismatch leaves the claim and membership untouched', async () => {
+    const invited = await db.accountUser.create({ data: { email: 'mismatch@enterprise.test', emailVerified: new Date() } });
+    const invitedCookie = `__Secure-next-auth.session-token=${await encode({ token: { sub: invited.id }, secret: process.env.NEXTAUTH_SECRET!, maxAge: 3600 })}`;
+    const token = verificationToken();
+    const invitation = await db.organizationInvitation.create({
+      data: {
+        organizationId: organizationA, email: 'another-account@enterprise.test', role: 'viewer',
+        tokenHash: tokenHash(token), invitedById: userA, expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    const mismatch = await acceptInvitation.POST(request('organizations/invitations/accept', 'POST', { cookie: invitedCookie, body: { token } }), ctx());
+    expect(mismatch.status).toBe(400);
+    expect((await db.organizationInvitation.findUniqueOrThrow({ where: { id: invitation.id } })).acceptedAt).toBeNull();
+    expect(await db.membership.count({ where: { organizationId: organizationA, userId: invited.id } })).toBe(0);
+
+    await db.organizationInvitation.update({ where: { id: invitation.id }, data: { email: '  MISMATCH@Enterprise.Test  ' } });
+    const accepted = await acceptInvitation.POST(request('organizations/invitations/accept', 'POST', { cookie: invitedCookie, body: { token } }), ctx());
+    expect(accepted.status).toBe(200);
+    expect(await db.membership.findUniqueOrThrow({ where: { organizationId_userId: { organizationId: organizationA, userId: invited.id } } })).toMatchObject({ role: 'viewer', status: 'active' });
+  });
+
   test('an invitation token can be accepted only once under concurrency', async () => {
     const invited = await db.accountUser.create({ data: { email: 'concurrent-invite@enterprise.test', emailVerified: new Date() } });
     const invitedCookie = `__Secure-next-auth.session-token=${await encode({ token: { sub: invited.id }, secret: process.env.NEXTAUTH_SECRET!, maxAge: 3600 })}`;
@@ -456,6 +477,32 @@ if (process.env.TERRAFIELD_ENTERPRISE_TEST_WORKER !== '1') {
     expect(await db.webhookDelivery.findUniqueOrThrow({ where: { id: delivery.id } })).toMatchObject({ status: 'delivered', attempts: 1 });
   }, 30_000);
 
+  test('concurrent webhook workers claim once and retries reuse the idempotency key', async () => {
+    const event = await db.outboxEvent.create({
+      data: { aggregateType: 'Farm', aggregateId: farmA, eventType: 'farm.created', payload: JSON.stringify({ organizationId: organizationA, farmId: farmA }) },
+    });
+    await enqueueWebhookDeliveries();
+    const delivery = await db.webhookDelivery.findFirstOrThrow({ where: { eventId: `${event.id}:${webhookId}` } });
+    await db.webhookDelivery.update({ where: { id: delivery.id }, data: { claimHolder: 'crashed-worker', claimExpiresAt: new Date(0) } });
+    const keys: Array<string | null> = [];
+    let calls = 0;
+    const deliver = async (_url: string, options: { headers?: HeadersInit } = {}) => {
+      calls += 1;
+      keys.push(new Headers(options.headers).get('idempotency-key'));
+      await Bun.sleep(50);
+      return new Response(null, { status: calls === 1 ? 500 : 200 });
+    };
+    const raced = await Promise.all([dispatchPendingWebhooks(1, deliver), dispatchPendingWebhooks(1, deliver)]);
+    expect(calls).toBe(1);
+    expect(raced.reduce((sum, result) => sum + result.retried, 0)).toBe(1);
+    await db.webhookDelivery.update({ where: { id: delivery.id }, data: { nextAttemptAt: new Date(0) } });
+    expect((await dispatchPendingWebhooks(1, deliver)).delivered).toBe(1);
+    expect((await dispatchPendingWebhooks(1, deliver)).delivered).toBe(0);
+    expect(calls).toBe(2);
+    expect(keys).toEqual([delivery.eventId, delivery.eventId]);
+    expect(await db.webhookDelivery.findUniqueOrThrow({ where: { id: delivery.id } })).toMatchObject({ status: 'delivered', attempts: 2, claimHolder: null, claimExpiresAt: null });
+  }, 30_000);
+
   test('permanent webhook failures are not retried', async () => {
     const event = await db.outboxEvent.create({
       data: {
@@ -477,11 +524,16 @@ if (process.env.TERRAFIELD_ENTERPRISE_TEST_WORKER !== '1') {
   }, 30_000);
 
   test('persisted reports are tenant scoped, metered, and exportable as CSV', async () => {
+    const providerLog = await db.apiRequestLog.create({
+      data: { organizationId: organizationA, provider: 'NASA_POWER', datasetId: 'POWER', operation: 'daily-point', requestUrl: 'https://provider.test/power', status: 200, ok: true, latencyMs: 12 },
+    });
     const compiled = await reports.POST(request('reports', 'POST', { cookie: cookieA, organizationId: organizationA, body: { farmId: farmA, persist: true } }), ctx());
     expect(compiled.status, await compiled.clone().text()).toBe(200);
     const body = await compiled.json();
     expect(body.persisted).toBe(true);
-    expect(body.reportId).toBeString();
+    expect(body.provenanceScope).toBe('organization');
+    expect(body.provenanceUnavailable).toBeNull();
+    expect(body.provenance.some((entry: { id: string }) => entry.id === providerLog.id)).toBe(true);
     expect(await db.usageEvent.count({ where: { metric: 'reports_per_month', organizationId: organizationA } })).toBe(1);
     const csv = await reportCsv.GET(request(`reports/${body.reportId}/csv`, 'GET', { cookie: cookieA, organizationId: organizationA }), ctx({ id: body.reportId }));
     expect(csv.status).toBe(200);

@@ -1,7 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+
+type ServiceConfig = { environment?: Record<string, string> };
+type WorkflowStep = { name?: string; run?: string; uses?: string };
+type Workflow = {
+  jobs: Record<string, {
+    needs?: string | string[];
+    uses?: string;
+    steps?: WorkflowStep[];
+  }>;
+};
+const commands = (workflow: Workflow, job: string) =>
+  (workflow.jobs[job]?.steps ?? []).map((step) => step.run).filter((run): run is string => Boolean(run)).join('\n');
 const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
 describe('private Compose deployment', () => {
@@ -24,6 +36,14 @@ describe('private Compose deployment', () => {
     expect(caddy).toContain('respond @metrics 403');
   });
 
+  test('distributable Caddyfile cannot proxy to a query-selected localhost service', () => {
+    const caddy = read('Caddyfile');
+    expect(caddy).not.toContain('XTransformPort');
+    expect(caddy).not.toContain('{query.');
+    const upstreams = [...caddy.matchAll(/reverse_proxy\s+([^\s{]+)/g)].map((match) => match[1]);
+    expect(upstreams).toEqual(['localhost:3000']);
+  });
+
   test('Compose defines the full production service topology', () => {
     const compose = read('compose.yaml');
     for (const service of ['postgres:', 'redis:', 'migrate:', 'web:', 'web-secondary:', 'worker:', 'scheduler:', 'outbox:', 'caddy:', 'prometheus:', 'grafana:']) {
@@ -41,6 +61,70 @@ describe('private Compose deployment', () => {
     expect(compose).toContain('REDIS_URL: redis://redis:6379');
     expect((compose.match(/<<: \*app-env/g) ?? []).length).toBeGreaterThanOrEqual(3);
     expect(compose).toContain('x-app-env: &app-env');
+  });
+
+  test('enterprise web services retain owner access and receive the restricted RLS URL', () => {
+    const overlay = Bun.YAML.parse(read('compose.enterprise.yml')) as { services: Record<string, ServiceConfig> };
+    for (const service of ['web', 'web-secondary']) {
+      const environment = overlay.services[service].environment;
+      expect(environment?.DATABASE_URL).toContain('@postgres:5432/');
+      expect(environment?.DATABASE_URL).not.toContain('role%3Dterrafield_app');
+      expect(environment?.TENANT_DATABASE_URL).toContain('@postgres:5432/');
+      expect(environment?.TENANT_DATABASE_URL).toContain('options=-c%20role%3Dterrafield_app');
+    }
+    for (const service of ['migrate', 'worker', 'scheduler', 'outbox']) {
+      expect(overlay.services[service].environment?.DATABASE_URL).not.toContain('role%3Dterrafield_app');
+    }
+  });
+
+  test('raster image copies every module imported by the ASGI entrypoint', () => {
+    const dockerfile = read('mini-services/raster/Dockerfile');
+    const entrypoint = read('mini-services/raster/main.py');
+    const modules = [...entrypoint.matchAll(/^from (\w+) import/gm)]
+      .map((match) => `${match[1]}.py`)
+      .filter((filename) => existsSync(resolve(process.cwd(), 'mini-services/raster', filename)));
+    expect(modules.length).toBeGreaterThanOrEqual(3);
+    for (const filename of modules) expect(dockerfile).toMatch(new RegExp(`^COPY .*\\b${filename}\\b`, 'm'));
+  });
+
+  test('deploy synchronization excludes all environment files, including tenant credentials', () => {
+    const deploy = Bun.YAML.parse(read('.github/workflows/deploy.yml')) as Workflow;
+    const copy = commands(deploy, 'deploy');
+    expect(copy).toContain('rsync -az --delete');
+    expect(copy).toContain("--exclude='.env*'");
+    const hostDeploy = read('scripts/deploy-vps.sh');
+    expect(hostDeploy).toContain("--exclude='./.env.*'");
+  });
+
+  test('both release paths generate and validate tenant credentials before restart', () => {
+    for (const path of ['deploy/scripts/release.sh', 'scripts/deploy-vps.sh']) {
+      const script = read(path);
+      const generation = script.indexOf('TENANT_DATABASE_URL=" v sep');
+      const validation = script.indexOf('grep -q \'^TENANT_DATABASE_URL=', generation);
+      const restart = path.startsWith('deploy/')
+        ? script.indexOf('docker compose $COMPOSE_FILES up -d --wait')
+        : script.lastIndexOf('sudo -n systemctl restart "$SERVICE"');
+      expect(generation).toBeGreaterThanOrEqual(0);
+      expect(validation).toBeGreaterThan(generation);
+      expect(restart).toBeGreaterThan(validation);
+      expect(script).toContain("grep -c '^DATABASE_URL=' .env");
+    }
+  });
+
+  test('deployment waits for reusable CI covering RLS, Python tests and raster image imports', () => {
+    const ci = Bun.YAML.parse(read('.github/workflows/ci.yml')) as Workflow;
+    const deploy = Bun.YAML.parse(read('.github/workflows/deploy.yml')) as Workflow;
+    expect(ci.jobs['build-test']).toBeDefined();
+    expect(ci.jobs['raster-tests']).toBeDefined();
+    expect(ci.jobs['raster-image']).toBeDefined();
+    expect(commands(ci, 'build-test')).toContain('bun run test:rls');
+    expect(commands(ci, 'build-test')).toContain('bun test ./tests/tenant-rls.integration.ts');
+    expect(commands(ci, 'raster-tests')).toContain("python -m unittest discover -p 'test_*.py'");
+    expect(commands(ci, 'raster-image')).toContain('docker build -t terrafield-raster:ci');
+    expect(commands(ci, 'raster-image')).toContain('docker load -i');
+    expect(commands(ci, 'raster-image')).toContain('import main, processing, dataset_processing, artifacts');
+    expect(deploy.jobs.verify.uses).toBe('./.github/workflows/ci.yml');
+    expect(deploy.jobs.deploy.needs).toBe('verify');
   });
 
   test('release automation backs up and gates readiness before success', () => {

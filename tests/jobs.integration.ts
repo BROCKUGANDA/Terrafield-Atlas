@@ -239,9 +239,34 @@ if (process.env.TERRAFIELD_JOBS_WORKER !== '1') {
     const lease = await runtime.acquireJobLease(job.id, 'live-worker', 60_000);
     expect(lease).not.toBeNull();
     expect(lease?.holder).toBe('live-worker');
+    expect(await runtime.acquireJobLease(job.id, 'live-worker', 60_000)).toBeNull();
     const contended = await runtime.acquireJobLease(job.id, 'other-worker', 60_000);
     expect(contended).toBeNull();
     await runtime.releaseJobLease(job.id, 'live-worker');
+  }, 30_000);
+
+  test('concurrent stale recovery increments attempts once and preserves a replacement lease', async () => {
+    const job = await db.processingJob.create({ data: {
+      ownerId, type: 'trends', status: 'running', params: JSON.stringify({ lat: 1, lon: 2, variables: ['T2M'], farmId: null }),
+      correlationId: 'task6-recovery-race', attempts: 1, maxAttempts: 5,
+      leaseHolder: 'dead-worker', leaseExpiresAt: new Date(Date.now() - 60_000),
+    } });
+    await db.jobLease.create({ data: { key: runtime.jobLeaseKey(job.id), holder: 'dead-worker', expiresAt: new Date(Date.now() - 60_000) } });
+    const passes = await Promise.all([runtime.recoverStaleJobs(), runtime.recoverStaleJobs()]);
+    expect(passes.flatMap((pass) => pass.recovered).filter((id) => id === job.id)).toHaveLength(1);
+    expect(await db.processingJob.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({ status: 'queued', attempts: 2, leaseHolder: null });
+    expect(await db.jobLease.count({ where: { key: runtime.jobLeaseKey(job.id) } })).toBe(0);
+
+    const replacement = await db.processingJob.create({ data: {
+      ownerId, type: 'trends', status: 'running', params: JSON.stringify({ lat: 1, lon: 2, variables: ['T2M'], farmId: null }),
+      correlationId: 'task6-replacement-lease', attempts: 0, maxAttempts: 5,
+      leaseHolder: 'old-worker', leaseExpiresAt: new Date(Date.now() - 60_000),
+    } });
+    const liveExpiry = new Date(Date.now() + 60_000);
+    await db.jobLease.create({ data: { key: runtime.jobLeaseKey(replacement.id), holder: 'new-worker', expiresAt: liveExpiry } });
+    await runtime.recoverStaleJobs();
+    expect(await db.jobLease.findUniqueOrThrow({ where: { key: runtime.jobLeaseKey(replacement.id) } })).toMatchObject({ holder: 'new-worker', expiresAt: liveExpiry });
+    await db.jobLease.deleteMany({ where: { key: { in: [runtime.jobLeaseKey(job.id), runtime.jobLeaseKey(replacement.id)] } } });
   }, 30_000);
 
   test('tenant and global concurrency caps are enforced', async () => {

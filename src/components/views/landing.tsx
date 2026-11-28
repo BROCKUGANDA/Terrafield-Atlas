@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useQuery } from '@tanstack/react-query';
 import { useSession as useAccountSession } from 'next-auth/react';
@@ -220,7 +221,7 @@ export function LandingView() {
 
   const enterConsole = () => {
     recordEnterOutcome();
-    if (operator) setView('dashboard');
+    if (verifiedAccount || operator) setView('dashboard');
     else login(callsign.trim() || 'GUEST');
   };
 
@@ -242,7 +243,7 @@ export function LandingView() {
               className="font-display text-5xl font-bold uppercase leading-[0.94] tracking-tight text-ink sm:text-6xl lg:text-7xl"
             >
               TerraField
-              <span className="block text-nasa glow-nasa">Atlas</span>
+              <span className="block text-[var(--nasa-contrast)] glow-nasa">Atlas</span>
               <span className="sr-only"> {t(locale, 'landing.heroSr')}</span>
             </h1>
 
@@ -262,6 +263,11 @@ export function LandingView() {
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2.5">
+                    {!verifiedAccount && (
+                      <Link href="/account" className="inline-flex min-h-10 items-center rounded-sm border border-edge px-3 text-xs text-aqua underline underline-offset-4">
+                        Verified account
+                      </Link>
+                    )}
                     <Button onClick={() => setView('dashboard')} className="bg-nasa text-white hover:bg-nasa/90">
                       {t(locale, 'landing.returnToConsole')} <ArrowRight className="ml-1 h-4 w-4" aria-hidden />
                     </Button>
@@ -279,7 +285,8 @@ export function LandingView() {
                   onSubmit={(e) => {
                     e.preventDefault();
                     recordEnterOutcome();
-                    login(callsign.trim() || 'GUEST');
+                    if (verifiedAccount || operator) setView('dashboard');
+                    else login(callsign.trim() || 'GUEST');
                   }}
                 >
                   <p className="font-mono text-[10px] font-semibold uppercase tracking-mission text-aqua">
@@ -307,8 +314,11 @@ export function LandingView() {
                     {t(locale, 'landing.continueAsGuest')}
                   </Button>
                   <p id="access-note" className="font-mono text-[10px] leading-relaxed tracking-wide text-faint">
-                    {t(locale, 'landing.accessNote')}
+                    {t(locale, 'landing.accessNote')} Guest exploration is read-only; ingestion, private workspaces and billing changes require a verified account.
                   </p>
+                  <Link href="/account" className="inline-flex min-h-8 w-fit items-center text-[11px] text-aqua underline underline-offset-4">
+                    Sign in or register for write access
+                  </Link>
                 </form>
               )}
             </div>

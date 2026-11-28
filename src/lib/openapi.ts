@@ -2,6 +2,64 @@ const scopeNames = ['farms.read', 'observations.read', 'analyses.read', 'reports
 
 const oauthScopes = Object.fromEntries(scopeNames.map((scope) => [scope, `Read access to ${scope.split('.')[0]}`]));
 
+const domainPaths = {
+  '/fields': {
+    get: { summary: 'List authorized fields', responses: { '200': { description: 'Field page' } } },
+    post: { summary: 'Create a validated field boundary', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Field created' }, '400': { description: 'Invalid geometry' } } },
+  },
+  '/activities': {
+    get: { summary: 'List authorized farm activities', responses: { '200': { description: 'Activity page' } } },
+    post: { summary: 'Record an idempotent farm activity', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Activity recorded' }, '409': { description: 'Version conflict' } } },
+  },
+  '/community/reports': {
+    get: { summary: 'List public reports and authorized private reports', responses: { '200': { description: 'Report page' } } },
+    post: { summary: 'Create a consented community report', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Report created' }, '400': { description: 'Consent, location or content validation failed' } } },
+  },
+  '/community/reports/{reportId}/review': {
+    parameters: [{ name: 'reportId', in: 'path', required: true, schema: { type: 'string' } }],
+    post: { summary: 'Record a human verification decision and rationale', security: [{ sessionCookie: [] }], responses: { '200': { description: 'Review recorded' }, '403': { description: 'community.review required' } } },
+  },
+  '/incidents': {
+    get: { summary: 'List authorized incidents', responses: { '200': { description: 'Incident page' } } },
+    post: { summary: 'Create an incident from verified evidence or analyst observation', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Incident created' } } },
+  },
+  '/field-assessments': {
+    get: { summary: 'List authorized field assessments', responses: { '200': { description: 'Assessment page' } } },
+    post: { summary: 'Create and assign a field assessment', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Assessment created' } } },
+  },
+  '/interventions': {
+    get: { summary: 'List authorized interventions', responses: { '200': { description: 'Intervention page' } } },
+    post: { summary: 'Draft a human-authorized intervention', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Intervention drafted' } } },
+  },
+  '/hazards': {
+    get: { summary: 'List authorized hazard assessments', responses: { '200': { description: 'Hazard assessment page' } } },
+    post: { summary: 'Create an evidence-backed hazard assessment draft', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Draft created' }, '400': { description: 'Evidence, method or limitations missing' } } },
+  },
+  '/hazards/{id}/publish': {
+    parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+    post: { summary: 'Publish a reviewer-approved hazard assessment', security: [{ sessionCookie: [] }], responses: { '200': { description: 'Assessment published' }, '403': { description: 'hazard.review required' } } },
+  },
+  '/alerts': {
+    get: { summary: 'List authorized alerts', responses: { '200': { description: 'Alert page' } } },
+    post: { summary: 'Issue an alert from a published assessment', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Alert issued' }, '409': { description: 'Alert already issued' } } },
+  },
+  '/food-security': {
+    get: { summary: 'List published food-security assessments and authorized drafts', responses: { '200': { description: 'Assessment page' } } },
+    post: { summary: 'Compile a food-security evidence brief from stored data', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Draft created' } } },
+  },
+  '/water': {
+    get: { summary: 'List published water assessments and authorized drafts', responses: { '200': { description: 'Assessment page' } } },
+    post: { summary: 'Record a qualified water assessment', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Draft created' } } },
+  },
+  '/ecosystems/restoration': {
+    get: { summary: 'List restoration projects', responses: { '200': { description: 'Restoration project page' } } },
+    post: { summary: 'Register a restoration project', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Project registered' } } },
+  },
+  '/impact': { get: { summary: 'List evidence-backed impact metrics for a period', responses: { '200': { description: 'Metric definitions and observations' } } } },
+  '/sync/enqueue': { post: { summary: 'Queue an offline mutation for idempotent replay', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Mutation queued' } } } },
+  '/sync/replay': { post: { summary: 'Replay pending mutations and surface version conflicts', security: [{ sessionCookie: [] }], responses: { '200': { description: 'Per-mutation sync outcomes' }, '409': { description: 'Conflicts require human resolution' } } } },
+} as const;
+
 export const openApiDocument = {
   openapi: '3.1.0',
   info: {
@@ -12,6 +70,7 @@ export const openApiDocument = {
   servers: [{ url: 'https://terrafieldatlas.us/api/v1', description: 'Production' }, { url: '/api/v1', description: 'Same-origin TerraField API' }],
   security: [{ bearerAuth: [] }],
   paths: {
+    ...domainPaths,
     '/developer/farms': { get: { summary: 'List authorized farms', parameters: [{ name: 'cursor', in: 'query', schema: { type: 'string' } }, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100 } }], responses: { '200': { description: 'Farm page' }, '401': { description: 'Invalid API key or access token' }, '402': { description: 'Plan quota reached' }, '429': { description: 'Rate limited' } } } },
     '/developer/observations': { get: { summary: 'List stored real observations', parameters: [{ name: 'farmId', in: 'query', schema: { type: 'string' } }, { name: 'variable', in: 'query', schema: { type: 'string' } }, { name: 'from', in: 'query', schema: { type: 'string', format: 'date' } }, { name: 'to', in: 'query', schema: { type: 'string', format: 'date' } }, { name: 'cursor', in: 'query', schema: { type: 'string' } }, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 10000 } }], responses: { '200': { description: 'Observation page' } } } },
     '/developer/analyses': { get: { summary: 'List authorized trend analyses', responses: { '200': { description: 'Analysis page' } } } },

@@ -28,6 +28,7 @@ if (process.env.BILLING_INVOICE_TEST_WORKER !== '1') {
   const invoiceRoutes = await import('@/app/api/v1/billing/invoices/route');
   const settleRoutes = await import('@/app/api/v1/billing/invoices/[invoiceId]/settle/route');
   const voidRoutes = await import('@/app/api/v1/billing/invoices/[invoiceId]/void/route');
+  const capabilityRoutes = await import('@/app/api/v1/account/capabilities/route');
   const { ensurePlans } = await import('@/lib/commercial');
 
   await ensurePlans();
@@ -53,7 +54,7 @@ if (process.env.BILLING_INVOICE_TEST_WORKER !== '1') {
   });
 
   const cookieFor = async (user: { id: string }) => `__Secure-next-auth.session-token=${await encode({ secret: process.env.NEXTAUTH_SECRET!, token: { sub: user.id }, maxAge: 3600 })}`;
-  const [ownerCookie, analystCookie, outsiderCookie, _orgAdminCookie, secondOwnerCookie] = await Promise.all([owner, analyst, outsider, orgAdmin, secondOwner].map(cookieFor));
+  const [ownerCookie, analystCookie, outsiderCookie, orgAdminCookie, secondOwnerCookie] = await Promise.all([owner, analyst, outsider, orgAdmin, secondOwner].map(cookieFor));
 
   let sequence = 0;
   const ctx = <T extends Record<string, string> = Record<string, string>>(params: T = {} as T) => ({ params: Promise.resolve(params) });
@@ -75,6 +76,21 @@ if (process.env.BILLING_INVOICE_TEST_WORKER !== '1') {
   afterAll(async () => {
     await db.$disconnect();
     await database.drop();
+  });
+
+  test('billing capabilities distinguish ordinary managers from platform administrators', async () => {
+    const anonymous = await (await capabilityRoutes.GET(request('account/capabilities'), ctx())).json();
+    expect(anonymous).toMatchObject({ authenticated: false, isAdmin: false, canAssignPlans: false, canManageBilling: false, canSettleInvoices: false });
+
+    const analyst = await (await capabilityRoutes.GET(request('account/capabilities', 'GET', analystCookie, undefined, organization.id), ctx())).json();
+    expect(analyst).toMatchObject({ authenticated: true, isAdmin: false, canAssignPlans: false, canManageBilling: false, canIssueInvoices: false, canSettleInvoices: false, canVoidInvoices: false });
+    const organizationAdmin = await (await capabilityRoutes.GET(request('account/capabilities', 'GET', orgAdminCookie, undefined, organization.id), ctx())).json();
+    expect(organizationAdmin).toMatchObject({ authenticated: true, isAdmin: false, canManageBilling: true, canIssueInvoices: true, canSettleInvoices: false, canVoidInvoices: true });
+    const manager = await (await capabilityRoutes.GET(request('account/capabilities', 'GET', secondOwnerCookie, undefined, organization.id), ctx())).json();
+    expect(manager).toMatchObject({ authenticated: true, isAdmin: false, canAssignPlans: false, canManageBilling: true, canIssueInvoices: true, canSettleInvoices: false, canVoidInvoices: true });
+
+    const administrator = await (await capabilityRoutes.GET(request('account/capabilities', 'GET', ownerCookie, undefined, organization.id), ctx())).json();
+    expect(administrator).toMatchObject({ authenticated: true, isAdmin: true, canAssignPlans: true, canManageBilling: true, canIssueInvoices: true, canSettleInvoices: true, canVoidInvoices: true });
   });
 
   test('invoice issue is idempotent per subscription period', async () => {

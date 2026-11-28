@@ -40,7 +40,20 @@ test('an empty PostgreSQL database migrates idempotently with PostGIS and the pr
       '20261125000000_task6_durable_jobs',
       '20261125120000_enterprise_product',
       '20261126000000_rls_foundations',
+      '20261126010000_raster_assets',
       '20261126010000_redact_secret_idempotency',
+      '20261127000000_password_reset',
+      '20261128000000_oauth_invoices_markets',
+      '20261128010000_rls_schema_aware',
+      '20261128020000_org_insert_policy',
+      '20261128030000_org_creator',
+      '20261129000000_onchain_payments',
+      '20261129010000_session_version',
+      '20261129020000_runtime_security',
+      '20261129030000_intelligence_domains',
+      '20261129040000_outbox_domain_aggregates',
+      '20261129050000_organization_bootstrap_timezone',
+      '20261129060000_raster_personal_uniqueness',
     ]);
     expect(migrations.every((row) => row.finished_at instanceof Date)).toBe(true);
 

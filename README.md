@@ -50,6 +50,16 @@ The demo needs **no signup**:
 | Statistics | Custom TypeScript implementations of Mann-Kendall / Theil-Sen / BH-FDR | cross-checked against the R `modifiedmk` reference implementation |
 
 **Production topology:** two stateless Next.js replicas behind Caddy, PostgreSQL/PostGIS, Redis, separate BullMQ worker/scheduler/outbox services, and private Prometheus/Grafana. The VPS remains a single failure domain; see `docs/ARCHITECTURE.md` and `docs/LIMITATIONS.md`.
+## Operational domains
+
+- **Community Network:** consented reports, location precision, human review and duplicate handling.
+- **Response Coordination:** incidents, field assessments and human-authorized interventions.
+- **Offline Workspace:** encrypted local queue, idempotent replay and explicit version-conflict resolution.
+- **Food Systems / Water:** reviewed assessments compiled from stored market and environmental evidence; no famine or potable-water claims.
+- **Impact Observatory:** database-derived metrics with definitions, periods, evidence and missingness.
+- **Hazard Assessments:** evidence-backed draft/review/publication, alert issuance, delivery state and acknowledgement.
+
+Public visitors can read explicitly public community, food and water surfaces. Private workspaces remain permission-gated.
 
 ## Commands
 
@@ -62,6 +72,9 @@ bun run test:integration    # PostgreSQL/Redis integration suites
 bun run db:migrate:deploy   # production schema migration
 bun run db:seed             # idempotent production baseline
 bun run build               # production build
+bun run provider:smoke      # live public-provider reachability and response-shape checks
+bun run scanner:smoke       # real EICAR rejection; requires RASTER_SCANNER_URL
+bun run test:a11y           # automated WCAG checks against a running app
 
 docker compose up -d --wait  # full private Compose stack (requires .env)
 ./deploy/backup.sh
@@ -69,6 +82,7 @@ docker compose up -d --wait  # full private Compose stack (requires .env)
 ```
 
 ## Environment variables
+Copy `.env.example` to `.env` and replace every placeholder. Real secrets remain ignored by Git.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
@@ -87,6 +101,7 @@ docker compose up -d --wait  # full private Compose stack (requires .env)
 | `WEBHOOK_ENCRYPTION_KEY` | no | 32-byte base64url or hex key required to create organization webhooks. Signing secrets are AES-GCM encrypted at rest and shown once. |
 | `STAC_API_URL` | no | STAC search endpoint; defaults to the verified NASA MAAP public API. |
 | `RASTER_SERVICE_URL` | no | Private FastAPI/Rasterio service URL for quantitative GeoTIFF statistics. |
+| `RASTER_SCANNER_URL` | no | Private HTTP(S) multipart scanner endpoint receiving one `file` part and returning `status: clean|rejected|pending`. Missing, failed or unknown scanner responses remain pending; only explicit clean permits artifact publication. |
 
 ## Live source signs & critical infrastructure (hardening round 2)
 

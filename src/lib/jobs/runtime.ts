@@ -1,4 +1,5 @@
 import IORedis from 'ioredis';
+import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { dispatchJob, jobQueue, JOB_QUEUE_NAME } from '@/lib/queue';
 
@@ -74,13 +75,35 @@ export function tenantConcurrencyCap(): number {
 // Leases
 // ---------------------------------------------------------------------------
 
+async function lockJobRow(tx: Prisma.TransactionClient, jobId: string, skipLocked = false): Promise<{
+  status: string;
+  leaseHolder: string | null;
+  leaseExpiresAt: Date | null;
+  attempts: number;
+  maxAttempts: number;
+} | null> {
+  const rows = await tx.$queryRaw<Array<{
+    status: string;
+    leaseHolder: string | null;
+    leaseExpiresAt: Date | null;
+    attempts: number;
+    maxAttempts: number;
+  }>>`
+    SELECT status, "leaseHolder", "leaseExpiresAt", attempts, "maxAttempts"
+    FROM "ProcessingJob"
+    WHERE id = ${jobId}
+    FOR UPDATE ${skipLocked ? Prisma.sql`SKIP LOCKED` : Prisma.empty}
+  `;
+  return rows[0] ?? null;
+}
+
 /**
  * Acquire the execution lease of one job. Returns null when another live
  * holder owns it.
  *
- * The claim is a single conditional UPDATE (plus an INSERT for a lease that
- * does not exist yet): it is atomic without SERIALIZABLE isolation, so two
- * workers racing for the same job can never both win.
+ * The job row is locked before a conditional lease UPDATE/INSERT, serializing
+ * acquisition with recovery and heartbeat renewal. A live lease cannot be
+ * reacquired, even by the same holder.
  */
 export async function acquireJobLease(
   jobId: string,
@@ -88,31 +111,32 @@ export async function acquireJobLease(
   ttlMs: number = DEFAULT_LEASE_TTL_MS,
 ): Promise<JobLease | null> {
   const key = jobLeaseKey(jobId);
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + ttlMs);
+  return db.$transaction(async (tx) => {
+    const job = await lockJobRow(tx, jobId);
+    if (!job || !['queued', 'running'].includes(job.status)) return null;
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ttlMs);
 
-  const claimed = await db.jobLease.updateMany({
-    where: { key, OR: [{ expiresAt: { lte: now } }, { holder }] },
-    data: { holder, expiresAt, heartbeatAt: now },
-  });
-  let acquired = claimed.count === 1;
-  if (!acquired) {
-    // No lease row yet: create it. skipDuplicates makes the concurrent
-    // creation a no-op instead of an error, so the loser simply does not
-    // own the lease.
-    const inserted = await db.jobLease.createMany({
-      data: [{ key, holder, expiresAt, heartbeatAt: now }],
-      skipDuplicates: true,
+    const claimed = await tx.jobLease.updateMany({
+      where: { key, expiresAt: { lte: now } },
+      data: { holder, expiresAt, heartbeatAt: now },
     });
-    acquired = inserted.count === 1;
-  }
-  if (!acquired) return null;
+    let acquired = claimed.count === 1;
+    if (!acquired) {
+      const inserted = await tx.jobLease.createMany({
+        data: [{ key, holder, expiresAt, heartbeatAt: now }],
+        skipDuplicates: true,
+      });
+      acquired = inserted.count === 1;
+    }
+    if (!acquired) return null;
 
-  await db.processingJob.updateMany({
-    where: { id: jobId, status: { in: ['queued', 'running'] } },
-    data: { status: 'running', leaseHolder: holder, leaseExpiresAt: expiresAt },
+    await tx.processingJob.updateMany({
+      where: { id: jobId, status: { in: ['queued', 'running'] } },
+      data: { status: 'running', leaseHolder: holder, leaseExpiresAt: expiresAt },
+    });
+    return { jobId, holder, expiresAt };
   });
-  return { jobId, holder, expiresAt };
 }
 
 /** Renew the lease (heartbeat). Returns false when ownership was lost. */
@@ -121,27 +145,35 @@ export async function renewJobLease(
   holder: string,
   ttlMs: number = DEFAULT_LEASE_TTL_MS,
 ): Promise<boolean> {
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + ttlMs);
-  const renewed = await db.jobLease.updateMany({
-    where: { key: jobLeaseKey(jobId), holder },
-    data: { expiresAt, heartbeatAt: now },
+  return db.$transaction(async (tx) => {
+    const job = await lockJobRow(tx, jobId);
+    if (!job || job.status !== 'running' || job.leaseHolder !== holder) return false;
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ttlMs);
+    const renewed = await tx.jobLease.updateMany({
+      where: { key: jobLeaseKey(jobId), holder },
+      data: { expiresAt, heartbeatAt: now },
+    });
+    if (renewed.count !== 1) return false;
+    await tx.processingJob.updateMany({
+      where: { id: jobId, leaseHolder: holder },
+      data: { leaseExpiresAt: expiresAt },
+    });
+    return true;
   });
-  if (renewed.count !== 1) return false;
-  await db.processingJob.updateMany({
-    where: { id: jobId, leaseHolder: holder },
-    data: { leaseExpiresAt: expiresAt },
-  });
-  return true;
 }
 
 /** Release the lease (only the holder may release it). */
 export async function releaseJobLease(jobId: string, holder: string): Promise<void> {
-  await db.jobLease.deleteMany({ where: { key: jobLeaseKey(jobId), holder } }).catch(() => undefined);
-  await db.processingJob.updateMany({
-    where: { id: jobId, leaseHolder: holder },
-    data: { leaseExpiresAt: null, leaseHolder: null },
-  }).catch(() => undefined);
+  await db.$transaction(async (tx) => {
+    const job = await lockJobRow(tx, jobId);
+    if (!job) return;
+    await tx.jobLease.deleteMany({ where: { key: jobLeaseKey(jobId), holder } });
+    await tx.processingJob.updateMany({
+      where: { id: jobId, leaseHolder: holder },
+      data: { leaseExpiresAt: null, leaseHolder: null },
+    });
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -185,51 +217,64 @@ export interface RecoveryResult {
  */
 export async function recoverStaleJobs(options: { limit?: number; now?: Date } = {}): Promise<RecoveryResult> {
   const now = options.now ?? new Date();
-  const stale = await db.processingJob.findMany({
+  const candidates = await db.processingJob.findMany({
     where: {
       status: 'running',
       OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: now } }],
     },
     orderBy: { startedAt: 'asc' },
     take: options.limit ?? 50,
-    select: { id: true, attempts: true, maxAttempts: true },
+    select: { id: true },
   });
 
   const recovered: string[] = [];
   const deadLettered: string[] = [];
-  for (const job of stale) {
-    await db.jobLease.deleteMany({ where: { key: jobLeaseKey(job.id) } }).catch(() => undefined);
-    const exhausted = job.attempts + 1 >= job.maxAttempts;
-    const updated = await db.processingJob.updateMany({
-      where: {
-        id: job.id,
-        status: 'running',
-        OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: now } }],
-      },
-      data: exhausted
-        ? {
-            status: 'dead-lettered',
-            deadLettered: true,
-            leaseExpiresAt: null,
-            leaseHolder: null,
-            error: 'worker lease expired and the attempt budget was exhausted',
-            finishedAt: now,
-          }
-        : {
-            status: 'queued',
-            leaseExpiresAt: null,
-            leaseHolder: null,
-            attempts: { increment: 1 },
-            progressNote: 'recovered after an expired worker lease',
-          },
+  for (const candidate of candidates) {
+    const outcome = await db.$transaction(async (tx) => {
+      const job = await lockJobRow(tx, candidate.id, true);
+      if (!job || job.status !== 'running'
+        || (job.leaseExpiresAt !== null && job.leaseExpiresAt >= now)) return null;
+
+      await tx.jobLease.deleteMany({
+        where: {
+          key: jobLeaseKey(candidate.id),
+          expiresAt: { lte: now },
+          ...(job.leaseHolder !== null ? { holder: job.leaseHolder } : {}),
+          ...(job.leaseExpiresAt !== null ? { expiresAt: job.leaseExpiresAt } : {}),
+        },
+      });
+      const exhausted = job.attempts + 1 >= job.maxAttempts;
+      const updated = await tx.processingJob.updateMany({
+        where: {
+          id: candidate.id,
+          status: 'running',
+          OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: now } }],
+        },
+        data: exhausted
+          ? {
+              status: 'dead-lettered',
+              deadLettered: true,
+              leaseExpiresAt: null,
+              leaseHolder: null,
+              error: 'worker lease expired and the attempt budget was exhausted',
+              finishedAt: now,
+            }
+          : {
+              status: 'queued',
+              leaseExpiresAt: null,
+              leaseHolder: null,
+              attempts: { increment: 1 },
+              progressNote: 'recovered after an expired worker lease',
+            },
+      });
+      if (updated.count !== 1) return null;
+      return exhausted ? 'dead-lettered' as const : 'recovered' as const;
     });
-    if (updated.count !== 1) continue;
-    if (exhausted) {
-      deadLettered.push(job.id);
-      continue;
+    if (outcome === 'dead-lettered') deadLettered.push(candidate.id);
+    if (outcome === 'recovered') {
+      recovered.push(candidate.id);
+      await dispatchJob(candidate.id);
     }
-    recovered.push(job.id);
-    await dispatchJob(job.id);
   }
   return { recovered, deadLettered };
 }

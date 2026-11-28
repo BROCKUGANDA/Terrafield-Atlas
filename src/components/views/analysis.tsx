@@ -15,6 +15,7 @@ import { MonthlySeriesChart, ClimatologyChart, AnomalyChart } from '@/components
 import { Button } from '@/components/ui/button';
 import { SectionHeader, StatusPill, HudPanel } from '@/components/ui-mc/kit';
 import { FaultPanel, EmptyState } from '@/components/system/query-state';
+import { CapabilityGate } from '@/components/system/capability-gate';
 import { SkeletonPanel, SweepLoader } from '@/components/system/skeletons';
 import { Loader2, TrendingUp, TrendingDown, Minus, Sigma, Info, FileDown } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
@@ -137,11 +138,11 @@ export function AnalysisView() {
       r.significant ? 'yes' : 'no',
       r.sampleCount,
       r.missingCount,
-      r.autocorrelationAdjusted ? 'Hamed-Rao' : 'none',
+      'none — exact one-year rank diagnostic only',
     ]);
     downloadCsv(
       `terrafield-trend-statistics-${timestampSlug()}`,
-      ['variable', 'label', 'unit', 'direction', 'slopePerYear', 'ci95Lower', 'ci95Upper', 'zValue', 'pValue', 'fdrAdjustedP', 'significantAt05', 'sampleCount', 'missingCount', 'autocorrelationAdjusted'],
+      ['variable', 'label', 'unit', 'direction', 'slopePerYear', 'ci95Lower', 'ci95Upper', 'zValue', 'pValue', 'fdrAdjustedP', 'significantAt05', 'sampleCount', 'missingCount', 'serialCorrelationCorrection'],
       rows,
     );
     logEvent({
@@ -174,23 +175,25 @@ export function AnalysisView() {
         <SectionHeader
           kicker="Mission console · Deterministic statistics"
           title="Environmental Trend Analysis"
-          description="Runs the full pipeline on stored observations: monthly aggregation → seasonal Mann-Kendall → Theil-Sen slope with 95% CI → autocorrelation check (Hamed-Rao correction when detected) → Benjamini-Hochberg FDR across variables → plain-language interpretation with caveats."
+          description="Runs the full pipeline on stored observations: monthly aggregation → uncorrected Hirsch-Slack seasonal Mann-Kendall → elapsed-time Theil-Sen slope with 95% CI → exact one-year rank-correlation diagnostic → Benjamini-Hochberg FDR across variables → plain-language interpretation with caveats."
           actions={
-            <Button
-              onClick={() => trends.mutate()}
-              disabled={trends.isPending}
-              data-tour="analysis-run"
-              className="h-9 font-mono text-xs uppercase tracking-wide-mc"
-            >
-              {trends.isPending ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
-                  Computing…
-                </>
-              ) : (
-                'Run trend analysis'
-              )}
-            </Button>
+            <CapabilityGate capability="canRunAnalysis" className="max-w-xs text-[10px]">
+              <Button
+                onClick={() => trends.mutate()}
+                disabled={trends.isPending}
+                data-tour="analysis-run"
+                className="h-9 font-mono text-xs uppercase tracking-wide-mc"
+              >
+                {trends.isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
+                    Computing…
+                  </>
+                ) : (
+                  'Run trend analysis'
+                )}
+              </Button>
+            </CapabilityGate>
           }
         />
       </Reveal>
@@ -224,7 +227,7 @@ export function AnalysisView() {
           <div role="status" aria-live="polite" className="flex flex-col gap-2">
             <SweepLoader label="Processing durable trend analysis" />
             <p className="font-mono text-[10px] uppercase tracking-wide-mc text-faint">
-              {analysisProgress ?? 'queued · seasonal Mann-Kendall · Theil-Sen · Hamed-Rao · Benjamini-Hochberg FDR'}
+              {analysisProgress ?? 'queued · Hirsch-Slack · elapsed-time Theil-Sen · rank-correlation diagnostic · Benjamini-Hochberg FDR'}
             </p>
           </div>
         </Reveal>

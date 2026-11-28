@@ -46,16 +46,22 @@ def process_raster_bytes(
         raise ValueError("file is not a TIFF/BigTIFF raster")
     if band < 1:
         raise ValueError("band must be 1-based")
-    if target_resolution is not None and target_resolution <= 0:
-        raise ValueError("target_resolution must be positive")
+    if target_resolution is not None and (not np.isfinite(target_resolution) or target_resolution <= 0):
+        raise ValueError("target_resolution must be positive and finite")
 
     steps: list[dict[str, Any]] = []
     with rasterio.MemoryFile(data) as memfile:
         with memfile.open() as src:
             if src.crs is None:
                 raise ValueError("raster CRS is required")
+            if src.width <= 0 or src.height <= 0 or src.width * src.height > max_pixels:
+                raise ValueError("raster exceeds 25,000,000 pixel processing limit")
+            transform_values = tuple(float(value) for value in src.transform)
+            if not np.all(np.isfinite(transform_values)) or transform_values[0] * transform_values[4] - transform_values[1] * transform_values[3] == 0:
+                raise ValueError("raster georeferencing transform is invalid")
             if band > src.count:
                 raise ValueError(f"band {band} exceeds raster band count {src.count}")
+            nodata = float(src.nodata) if src.nodata is not None and np.isfinite(float(src.nodata)) else None
             source_meta = {
                 "driver": src.driver,
                 "width": src.width,
@@ -63,11 +69,13 @@ def process_raster_bytes(
                 "count": src.count,
                 "dtypes": list(src.dtypes),
                 "crs": src.crs.to_string(),
-                "transform": list(src.transform),
-                "bounds": list(src.bounds),
-                "nodata": src.nodata,
-                "resolution": list(src.res),
+                "transform": list(transform_values),
+                "bounds": [float(value) for value in src.bounds],
+                "nodata": nodata,
+                "resolution": [abs(float(src.res[0])), abs(float(src.res[1]))],
             }
+            if not np.all(np.isfinite(source_meta["bounds"])) or not np.all(np.isfinite(source_meta["resolution"])):
+                raise ValueError("raster bounds and resolution must be finite")
             if bbox is not None:
                 if not bbox.valid():
                     raise ValueError("bbox west/east and south/north must be ordered")
@@ -76,48 +84,61 @@ def process_raster_bytes(
                 window = window.round_offsets().round_lengths()
                 if window.width <= 0 or window.height <= 0:
                     raise ValueError("bbox does not intersect the raster")
+                if window.width * window.height > max_pixels:
+                    raise ValueError("raster window exceeds 25,000,000 pixel processing limit")
                 array = src.read(band, window=window, masked=True)
                 transform = src.window_transform(window)
+                width, height = int(window.width), int(window.height)
                 steps.append({"operation": "clip", "inputCrs": "EPSG:4326", "sourceWindow": [window.col_off, window.row_off, window.width, window.height]})
             else:
                 array = src.read(band, masked=True)
                 transform = src.transform
-
-            width, height = array.shape[1], array.shape[0]
-            if width * height > max_pixels:
-                raise ValueError("raster window exceeds 25,000,000 pixel processing limit")
+                width, height = src.width, src.height
+            if np.issubdtype(array.dtype, np.floating):
+                array = np.ma.masked_invalid(array)
 
             dst_crs = src.crs
             if target_crs or target_resolution is not None:
-                if target_crs:
-                    dst_crs = rasterio.crs.CRS.from_user_input(target_crs)
+                try:
+                    if target_crs:
+                        dst_crs = rasterio.crs.CRS.from_user_input(target_crs)
+                except Exception as error:
+                    raise ValueError("target_crs is invalid") from error
                 left, bottom, right, top = raster_transform.array_bounds(height, width, transform)
                 if target_resolution is not None:
                     if target_crs:
                         left, bottom, right, top = raster_warp.transform_bounds(src.crs, dst_crs, left, bottom, right, top)
-                    dst_width = max(1, int(np.ceil((right - left) / target_resolution)))
-                    dst_height = max(1, int(np.ceil((top - bottom) / target_resolution)))
+                    if not np.all(np.isfinite([left, bottom, right, top])):
+                        raise ValueError("reprojected bounds are not finite")
+                    width_estimate = (right - left) / target_resolution
+                    height_estimate = (top - bottom) / target_resolution
+                    if not np.all(np.isfinite([width_estimate, height_estimate])) or width_estimate > max_pixels or height_estimate > max_pixels:
+                        raise ValueError("reprojected raster exceeds 25,000,000 pixel processing limit")
+                    dst_width = max(1, int(np.ceil(width_estimate)))
+                    dst_height = max(1, int(np.ceil(height_estimate)))
                     dst_transform = raster_transform.from_origin(left, top, target_resolution, target_resolution)
                 else:
                     dst_transform, dst_width, dst_height = raster_warp.calculate_default_transform(
                         src.crs, dst_crs, width, height, left, bottom, right, top
                     )
+                if dst_width <= 0 or dst_height <= 0 or dst_width * dst_height > max_pixels:
+                    raise ValueError("reprojected raster exceeds 25,000,000 pixel processing limit")
                 dtype = array.dtype
                 resampling = rasterio.enums.Resampling.bilinear if np.issubdtype(dtype, np.floating) else rasterio.enums.Resampling.nearest
-                fill_value = src.nodata if src.nodata is not None else (np.nan if np.issubdtype(dtype, np.floating) else 0)
-                destination = np.full((dst_height, dst_width), fill_value, dtype=dtype)
+                fill_value = nodata if nodata is not None else (np.nan if np.issubdtype(dtype, np.floating) else 0)
+                destination = np.zeros((dst_height, dst_width), dtype=dtype)
                 raster_warp.reproject(
                     source=array.filled(fill_value),
                     destination=destination,
                     src_transform=transform,
                     src_crs=src.crs,
-                    src_nodata=src.nodata,
+                    src_nodata=nodata,
                     dst_transform=dst_transform,
                     dst_crs=dst_crs,
-                    dst_nodata=src.nodata,
+                    dst_nodata=nodata,
                     resampling=resampling,
                 )
-                array = np.ma.masked_equal(destination, fill_value) if src.nodata is not None else np.ma.masked_invalid(destination)
+                array = np.ma.masked_equal(destination, fill_value) if nodata is not None else np.ma.masked_invalid(destination)
                 transform = dst_transform
                 width, height = dst_width, dst_height
                 steps.append({
@@ -128,6 +149,7 @@ def process_raster_bytes(
                 })
 
             valid = np.ma.compressed(array).astype(np.float64)
+            valid = valid[np.isfinite(valid)]
             valid_count = int(valid.size)
             total_count = int(array.size)
             if valid_count == 0:
@@ -146,11 +168,13 @@ def process_raster_bytes(
                 "width": width,
                 "height": height,
                 "crs": dst_crs.to_string(),
-                "transform": list(transform),
-                "bounds": list(raster_transform.array_bounds(height, width, transform)),
-                "nodata": src.nodata,
+                "transform": [float(value) for value in transform],
+                "bounds": [float(value) for value in raster_transform.array_bounds(height, width, transform)],
+                "nodata": nodata,
             }
-            output_meta["resolution"] = [transform.a, -transform.e]
+            output_meta["resolution"] = [float(np.hypot(transform.a, transform.b)), float(np.hypot(transform.d, transform.e))]
+            if not np.all(np.isfinite(output_meta["bounds"] + output_meta["transform"] + output_meta["resolution"])) or any(value <= 0 for value in output_meta["resolution"]):
+                raise ValueError("raster output georeferencing must be finite with positive resolution")
 
     return {
         "metadata": {"source": source_meta, "output": output_meta},

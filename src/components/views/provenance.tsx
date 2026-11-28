@@ -12,6 +12,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Kicker, SectionHeader, StatusPill, TelemetryStat, HudPanel } from '@/components/ui-mc/kit';
 import { QueryState, EmptyState } from '@/components/system/query-state';
 import { SkeletonPanel, StatSkeletonRow } from '@/components/system/skeletons';
+import { CapabilityGate } from '@/components/system/capability-gate';
 import { ScrollText, Database, RefreshCw, CheckCircle2, XCircle, FileDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -92,7 +93,7 @@ export function ProvenanceView() {
         <SectionHeader
           kicker="Trust Ledger // Request Provenance"
           title="Evidence & Provenance"
-          description="Every external request this platform has made, successful or not, with status, latency, response size, correlation ID and retrieval timestamp. This is the evidence chain behind every number shown elsewhere."
+          description="Authorized provider requests with status, latency, response size, correlation ID and retrieval timestamp. Unattributed logs are withheld when they could expose private coordinates; public datasets and scoped job status remain visible."
           actions={
             <div className="flex flex-wrap items-center gap-2.5">
               <Button
@@ -116,7 +117,7 @@ export function ProvenanceView() {
                 variant="outline"
                 size="sm"
                 onClick={exportLedger}
-                disabled={!provenance.data || provenance.data.requestLog.length === 0}
+                disabled={!provenance.data || !provenance.data.requestLogAvailable || provenance.data.requestLog.length === 0}
                 className={cn('h-8 uppercase', MONO_BTN)}
                 aria-label="Export the provider request ledger as CSV"
               >
@@ -139,22 +140,31 @@ export function ProvenanceView() {
             <SkeletonPanel label="Reading request ledger" rows={6} />
           </div>
         }
-        isEmpty={!!provenance.data && provenance.data.requestLog.length === 0}
+        isEmpty={!!provenance.data && provenance.data.requestLogAvailable && provenance.data.requestLog.length === 0}
         empty={
           <EmptyState
             label="Request ledger"
-            hint="No external provider requests have been logged yet. Ingest real telemetry to open the evidence chain — nothing is pre-seeded."
+            hint="No organization-attributed external provider requests have been logged yet. Nothing is pre-seeded."
             action={
-              <Button variant="outline" size="sm" className={cn('mt-2 uppercase', MONO_BTN)} onClick={() => setView('dashboard')}>
-                <Database className="h-3.5 w-3.5" aria-hidden /> Ingest telemetry from Earth Intelligence
-              </Button>
+              <CapabilityGate capability="canRunAnalysis">
+                <Button variant="outline" size="sm" className={cn('mt-2 uppercase', MONO_BTN)} onClick={() => setView('dashboard')}>
+                  <Database className="h-3.5 w-3.5" aria-hidden /> Ingest telemetry from Earth Intelligence
+                </Button>
+              </CapabilityGate>
             }
           />
         }
       >
         {provenance.data && (
           <>
+            {!provenance.data.requestLogAvailable && provenance.data.requestLogUnavailable && (
+              <div className="rounded-sm border border-caution/30 bg-caution/5 p-3 text-[11px] leading-relaxed text-dim" role="status">
+                <p className="font-medium text-caution">Provider-request ledger unavailable</p>
+                <p className="mt-1">{provenance.data.requestLogUnavailable.reason}</p>
+              </div>
+            )}
             {/* Ledger summary */}
+            {provenance.data.requestLogAvailable && (
             <motion.section variants={RISE} custom={1} initial="hidden" whileInView="show" viewport={{ once: true }} aria-label="Ledger summary">
               <div className="grid gap-3 sm:grid-cols-3">
                 <TelemetryStat label="Requests logged" value={provenance.data.summary.requestsLogged.toLocaleString()} hint="success or failure" />
@@ -194,6 +204,7 @@ export function ProvenanceView() {
             })}
           </div>
         </motion.section>
+            )}
 
         {/* Request ledger table */}
         <motion.section variants={RISE} custom={2} initial="hidden" whileInView="show" viewport={{ once: true }} aria-label="API request ledger" className="mt-6">
@@ -244,6 +255,11 @@ export function ProvenanceView() {
                   </tr>
                 </thead>
                 <tbody>
+                  {!provenance.data.requestLogAvailable && (
+                    <tr>
+                      <td colSpan={7} className="px-3 py-6 text-center text-faint">Provider-request details are withheld because no authorized organization attribution is available.</td>
+                    </tr>
+                  )}
                   {logs.map((l) => (
                     <tr key={l.id} className="border-b border-edge/60 transition-colors last:border-b-0 hover:bg-panel-2/50">
                       <td className="telemetry whitespace-nowrap px-2.5 py-1.5 text-[10px]">{new Date(l.retrievedAt).toISOString().slice(11, 19)}</td>

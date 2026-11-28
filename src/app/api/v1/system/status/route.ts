@@ -42,7 +42,7 @@ export const GET = apiHandler(async (req) => {
   return jsonResponse({
     service: 'terrafield-atlas',
     engines: {
-      trendEngine: 'trend-engine/2026.11-r1',
+      trendEngine: 'trend-engine/2026.11-r2',
       rotationEngine: RULE_VERSION,
       cropCatalogue: `${CROP_CATALOGUE_VERSION} (${CROP_CATALOGUE.length} crops, FAO-cited)`,
     },
@@ -108,7 +108,7 @@ export const GET = apiHandler(async (req) => {
     },
     methodology: {
       trend:
-        'Monthly aggregation of complete months (≥20 valid days); Seasonal Mann-Kendall (Hirsch-Slack 1984) with tie-corrected variance; Theil-Sen seasonal slope with Sen-rank 95% CI; Hamed-Rao (1998) lag-1 variance inflation when deseasonalized autocorrelation exceeds ±2/√n; Benjamini-Hochberg FDR across variables; ≥ 8 full years required before any significance claim.',
+        'Monthly aggregation of complete months (≥20 valid days); only full calendar years with all 12 usable months enter trend inference; Seasonal Mann-Kendall (Hirsch-Slack 1984) with tie-corrected variance; elapsed-time Theil-Sen seasonal slope with Sen-rank 95% CI; rank-based one-year autocorrelation diagnostic with no seasonal Hamed-Rao correction claimed; Benjamini-Hochberg adjusted p drives significance across tested variables; ≥ 8 complete years required before any significance claim.',
       rotation:
         'Deterministic multi-criteria weighted scoring (weights = farmer priorities, normalized); criteria: family sequence, legume N, water (FAO I&D 33 ranges vs POWER climatology), thermal feasibility, nutrient balance, diversity, soil pH/texture, staple presence, economics-not-assessed. Missing inputs remove criteria and reduce confidence; never zero.',
     },

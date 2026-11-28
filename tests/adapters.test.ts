@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'bun:test';
 import { validatePowerRequest, PowerValidationError } from '@/lib/adapters/power';
 import { parseBoundaryGeoJson } from '@/lib/geo';
-import { aggregateMonthly, analyzeTrend, MIN_YEARS_FOR_TREND } from '@/lib/stats/analyze';
+import { aggregateMonthly, analyzeTrend, applyTrendFdr, MIN_YEARS_FOR_TREND } from '@/lib/stats/analyze';
 import type { ObservationPoint } from '@/lib/types';
 import { tilesForBbox, fetchFiresForDate } from '@/lib/adapters/gibsFires';
 
@@ -115,15 +115,17 @@ describe('monthly aggregation rules', () => {
     const { monthly } = aggregateMonthly('T2M', points);
     expect(monthly[0].value).toBe(10);
   });
-  test('months with < 20 valid days are excluded from the series', () => {
+  test('months with < 20 valid days are excluded without relabelling valid days missing', () => {
     const points: ObservationPoint[] = [];
     for (let d = 1; d <= 10; d++) points.push(mk(2021, 3, d, 5));
-    const { monthly } = aggregateMonthly('T2M', points);
+    const { monthly, missingDays, excludedDays } = aggregateMonthly('T2M', points);
     expect(monthly.length).toBe(0);
+    expect(missingDays).toBe(0);
+    expect(excludedDays).toBe(10);
   });
 });
 
-describe('trend engine — honest insufficient-data path', () => {
+describe('trend engine — complete years, elapsed time and FDR', () => {
   const series = (years: number): ObservationPoint[] => {
     const pts: ObservationPoint[] = [];
     for (let y = 0; y < years; y++) {
@@ -144,6 +146,26 @@ describe('trend engine — honest insufficient-data path', () => {
     expect(r.explanation.headline).toContain('Insufficient');
   });
 
+  test('eight distinct years with one incomplete year do not satisfy the full-year rule', () => {
+    const points = series(8).filter((p) => !p.date.startsWith('2017-03'));
+    const r = analyzeTrend({ variable: 'T2M', label: 'T', unit: '°C', points, periodStart: '2015-01-01', periodEnd: '2022-12-31' });
+    expect(r.minSampleSatisfied).toBe(false);
+    expect(r.sampleCount).toBe(7 * 12);
+    expect(r.pValue).toBeNull();
+    expect(r.slopePerYear).toBeNull();
+    expect(r.explanation.headline).toContain('7 complete years');
+  });
+
+  test('partial boundary years are excluded even when the record spans ten years', () => {
+    const r = analyzeTrend({
+      variable: 'T2M', label: 'T', unit: '°C', points: series(10),
+      periodStart: '2015-07-01', periodEnd: '2023-06-30',
+    });
+    expect(r.minSampleSatisfied).toBe(false);
+    expect(r.sampleCount).toBe(7 * 12);
+    expect(r.explanation.interpretation).toContain('7 complete calendar year');
+  });
+
   test('long artificial monotonic increase is detected as significant', () => {
     const pts: ObservationPoint[] = [];
     for (let y = 0; y < 12; y++) {
@@ -158,8 +180,72 @@ describe('trend engine — honest insufficient-data path', () => {
     expect(r.significant).toBe(true);
     expect(r.direction).toBe('increasing');
     expect(r.slopePerYear).toBeGreaterThan(1.9);
+    expect(r.autocorrelationAdjusted).toBe(false);
+    expect(r.method).toContain('uncorrected for serial correlation');
+    expect(r.warnings.join(' ')).toContain('Serial-correlation limitation');
     // units for a mean-aggregated variable stay the daily unit family
     expect(r.unit).toBe('°C');
+  });
+
+  test('missing years do not compress elapsed-time slopes or missing-day accounting', () => {
+    const years = [2000, 2002, 2005, 2008, 2011, 2014, 2017, 2020];
+    const points: ObservationPoint[] = [];
+    for (const year of years) {
+      for (let month = 1; month <= 12; month++) {
+        for (let day = 1; day <= 25; day++) {
+          points.push({
+            date: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+            value: 100 + (year - 2000) * 2,
+          });
+        }
+      }
+    }
+    const r = analyzeTrend({
+      variable: 'T2M', label: 'T', unit: '°C', points,
+      periodStart: '2000-01-01', periodEnd: '2020-12-31',
+    });
+    const periodDays = (Date.UTC(2020, 11, 31) - Date.UTC(2000, 0, 1)) / 86_400_000 + 1;
+    expect(r.minSampleSatisfied).toBe(true);
+    expect(r.sampleCount).toBe(96);
+    expect(r.slopePerYear).toBeCloseTo(2, 10);
+    expect(r.missingCount).toBe(periodDays - 96 * 25);
+    expect(r.explanation.interpretation).toContain('missing years remain elapsed time');
+  });
+
+  test('missingCount includes absent calendar days and fill values', () => {
+    const r = analyzeTrend({
+      variable: 'T2M', label: 'T', unit: '°C',
+      points: [
+        { date: '2020-02-01', value: 10 },
+        { date: '2020-02-02', value: null },
+      ],
+      periodStart: '2020-02-01', periodEnd: '2020-02-03',
+    });
+    expect(r.missingCount).toBe(2);
+    expect(r.warnings.join(' ')).toContain('2 of 3 calendar days');
+  });
+
+  test('BH-adjusted p, not raw p, drives persisted significance and narrative', () => {
+    const base = analyzeTrend({
+      variable: 'T2M', label: 'Temperature', unit: '°C', points: series(8),
+      periodStart: '2015-01-01', periodEnd: '2022-12-31',
+    });
+    const rawSignificant = {
+      ...base, pValue: 0.04, zValue: 2.1, significant: true, direction: 'increasing' as const,
+    };
+    const other = {
+      ...base, variable: 'RH2M' as const, label: 'Humidity', pValue: 0.9,
+      zValue: 0, significant: false, direction: 'no trend' as const,
+    };
+    const [adjusted] = applyTrendFdr([rawSignificant, other]);
+    expect(adjusted.pValue).toBe(0.04);
+    expect(adjusted.multipleTestingAdjustedP).toBeCloseTo(0.08, 10);
+    expect(adjusted.significant).toBe(false);
+    expect(adjusted.direction).toBe('no trend');
+    expect(adjusted.explanation.headline).toContain('No statistically significant');
+    expect(adjusted.explanation.interpretation).toContain('FDR-adjusted p = 0.0800');
+    expect(adjusted.explanation.interpretation).toContain('NOT significant');
+    expect(rawSignificant.significant).toBe(true); // input result was not mutated
   });
 
   test('rainfall slope is expressed in mm/month (monthly total series)', () => {

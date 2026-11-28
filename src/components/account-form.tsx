@@ -25,6 +25,7 @@ export function AccountForm() {
   const [google, setGoogle] = useState(false);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
+  const [stepUpUnavailable, setStepUpUnavailable] = useState(false);
   const [deleteMessage, setDeleteMessage] = useState('');
   const [blockers, setBlockers] = useState<Record<string, number> | null>(null);
   const [inviteToken, setInviteToken] = useState<string | null>(null);
@@ -67,15 +68,17 @@ export function AccountForm() {
   }
   async function submitDelete(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setStepUpUnavailable(false);
     setPending(true);
     setDeleteMessage('');
     setBlockers(null);
     const form = new FormData(event.currentTarget);
+    const password = String(form.get('password') || '');
     try {
       const response = await fetch('/api/v1/account/delete', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ password: String(form.get('password') || ''), confirmation: String(form.get('confirmation') || '') }),
+        body: JSON.stringify({ ...(password ? { password } : {}), confirmation: String(form.get('confirmation') || '') }),
       });
       const data: { error?: { code?: string; message?: string; details?: Record<string, number> } } | null = await response.json().catch(() => null);
       if (!response.ok) {
@@ -85,6 +88,11 @@ export function AccountForm() {
           return;
         }
         const code = data?.error?.code;
+        if (code === 'PASSWORD_STEP_UP_UNAVAILABLE') {
+          setStepUpUnavailable(true);
+          setDeleteMessage(t(locale, 'account.deleteStepUpUnavailable'));
+          return;
+        }
         if (code === 'INVALID_PASSWORD') setDeleteMessage(t(locale, 'account.invalidPassword'));
         else if (code === 'RATE_LIMITED') setDeleteMessage(t(locale, 'account.rateLimited'));
         else setDeleteMessage(t(locale, 'account.deleteFailed'));
@@ -144,11 +152,21 @@ export function AccountForm() {
       <details className="mt-8 border-t border-edge pt-5">
         <summary className="min-h-11 cursor-pointer text-sm underline underline-offset-4">{t(locale, 'account.deleteSummary')}</summary>
         <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{t(locale, 'account.deleteIntro')}</p>
-        <form className="mt-4 space-y-4" onSubmit={submitDelete}>
-          <label className="block text-sm">{t(locale, 'account.password')}<input className="mt-2 min-h-11 w-full rounded border border-edge bg-background px-3" name="password" type="password" autoComplete="current-password" maxLength={1024} required /></label>
-          <label className="block text-sm">{t(locale, 'account.deleteConfirmLabel')}<input className="mt-2 min-h-11 w-full rounded border border-edge bg-background px-3" name="confirmation" autoComplete="off" pattern="DELETE" maxLength={6} required /></label>
-          <button type="submit" disabled={pending} className="min-h-11 rounded border border-crit px-4 text-sm text-crit disabled:opacity-50">{pending ? t(locale, 'account.pleaseWait') : t(locale, 'account.deleteButton')}</button>
-        </form>
+        {stepUpUnavailable ? (
+          <div className="mt-4 space-y-4 border border-edge bg-background/40 p-4">
+            <p role="status" className="text-sm leading-relaxed">{deleteMessage}</p>
+            <div className="flex flex-wrap gap-3">
+              <a className="min-h-11 inline-flex items-center rounded border border-aqua px-4 text-sm" href="mailto:contact@terrafieldatlas.us?subject=TerraField%20Atlas%20account%20deletion%20assistance">{t(locale, 'account.deleteContactSupport')}</a>
+              <button type="button" className="min-h-11 rounded border border-edge px-4 text-sm" onClick={() => void signOut({ callbackUrl: '/account' })}>{t(locale, 'account.deleteReauthenticate')}</button>
+            </div>
+          </div>
+        ) : (
+          <form className="mt-4 space-y-4" onSubmit={submitDelete}>
+            <label className="block text-sm">{t(locale, 'account.password')}<input className="mt-2 min-h-11 w-full rounded border border-edge bg-background px-3" name="password" type="password" autoComplete="current-password" maxLength={1024} /></label>
+            <label className="block text-sm">{t(locale, 'account.deleteConfirmLabel')}<input className="mt-2 min-h-11 w-full rounded border border-edge bg-background px-3" name="confirmation" autoComplete="off" pattern="DELETE" maxLength={6} required /></label>
+            <button type="submit" disabled={pending} className="min-h-11 rounded border border-crit px-4 text-sm text-crit disabled:opacity-50">{pending ? t(locale, 'account.pleaseWait') : t(locale, 'account.deleteButton')}</button>
+          </form>
+        )}
         {blockers && Object.values(blockers).some((count) => count > 0) && (
           <ul className="mt-4 list-disc pl-5 text-sm leading-relaxed text-muted-foreground">
             {Object.entries(blockers).filter(([, count]) => count > 0).map(([key, count]) => {
@@ -157,7 +175,7 @@ export function AccountForm() {
             })}
           </ul>
         )}
-        {deleteMessage && <p role="status" className="mt-3 text-sm leading-relaxed">{deleteMessage}</p>}
+        {deleteMessage && !stepUpUnavailable && <p role="status" className="mt-3 text-sm leading-relaxed">{deleteMessage}</p>}
       </details>
     </section>
   );

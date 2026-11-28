@@ -15,6 +15,7 @@ import { Kicker, SectionHeader, TelemetryStat, HudPanel, CoordReadout } from '@/
 import { QueryState, EmptyState, FaultPanel } from '@/components/system/query-state';
 import { SkeletonPanel } from '@/components/system/skeletons';
 import { MapPin, FlaskConical, Sprout, Mountain, Save, Plus, Beaker, AlertTriangle } from 'lucide-react';
+import { CapabilityGate } from '@/components/system/capability-gate';
 import { cn } from '@/lib/utils';
 
 /** Staggered section entrance (y:12→0, 0.35s, ~60ms stagger, once). */
@@ -200,6 +201,7 @@ export function FarmWorkspaceView() {
           </QueryState>
         </HudPanel>
 
+        <CapabilityGate capability="canWriteFarms">
         <HudPanel data-tour="farm-create">
           <Kicker>New registration</Kicker>
           <h3 className="mt-2 font-display text-sm font-bold uppercase tracking-wide-mc text-ink">Create a farm at the selected location</h3>
@@ -237,6 +239,7 @@ export function FarmWorkspaceView() {
             )}
           </Button>
         </HudPanel>
+        </CapabilityGate>
       </motion.div>
 
       {/* Active farm profile */}
@@ -292,6 +295,7 @@ export function FarmWorkspaceView() {
                 <Button variant="outline" size="sm" className={cn('h-8 uppercase', MONO_BTN)} onClick={() => setView('explorer')}>
                   <MapPin className="h-3.5 w-3.5" aria-hidden /> Draw boundary on map
                 </Button>
+                <CapabilityGate capability="canWriteFarms">
                 <Button
                   variant="outline" size="sm" className={cn('h-8 uppercase', MONO_BTN)}
                   disabled={!farmBoundary || farmBoundary.length < 3 || saveBoundary.isPending}
@@ -307,6 +311,7 @@ export function FarmWorkspaceView() {
                     </>
                   )}
                 </Button>
+                </CapabilityGate>
               </div>
 
               <CropHistoryEditor key={`crop:${activeFarmId}`} farmId={activeFarmId} current={farm.data.farm.cropHistory} />
@@ -375,6 +380,7 @@ function CropHistoryEditor({ farmId, current }: { farmId: string; current: strin
     },
   });
   return (
+    <CapabilityGate capability="canWriteFarms">
     <div className="mt-4 rounded-sm border border-edge bg-panel-2/40 p-3">
       <div className="flex items-center gap-1.5 text-xs font-medium text-dim">
         <Sprout className="h-3.5 w-3.5 text-signal" aria-hidden /> Previous crop sequence (farmer-supplied)
@@ -401,6 +407,7 @@ function CropHistoryEditor({ farmId, current }: { farmId: string; current: strin
         </div>
       </div>
     </div>
+    </CapabilityGate>
   );
 }
 
@@ -481,17 +488,19 @@ function SoilSection({ farmId, tests, onSoilGrids, soilGridsPending }: { farmId:
             label="Soil information"
             hint="No soil information yet. Enter a farmer/lab test below, or fetch the supplementary SoilGrids modeled profile."
             action={
-              <Button variant="outline" size="sm" className={cn('mt-2 border-caution/40 uppercase text-caution hover:bg-caution/10', MONO_BTN)} onClick={onSoilGrids} disabled={soilGridsPending}>
-                {soilGridsPending ? (
-                  <>
-                    <span className="anim-blink h-1.5 w-1.5 rounded-full bg-caution" aria-hidden /> Retrieving…
-                  </>
-                ) : (
-                  <>
-                    <Mountain className="h-3.5 w-3.5" aria-hidden /> Fetch SoilGrids modeled profile (supplementary)
-                  </>
-                )}
-              </Button>
+              <CapabilityGate capability="canWriteFarms">
+                <Button variant="outline" size="sm" className={cn('mt-2 border-caution/40 uppercase text-caution hover:bg-caution/10', MONO_BTN)} onClick={onSoilGrids} disabled={soilGridsPending}>
+                  {soilGridsPending ? (
+                    <>
+                      <span className="anim-blink h-1.5 w-1.5 rounded-full bg-caution" aria-hidden /> Retrieving…
+                    </>
+                  ) : (
+                    <>
+                      <Mountain className="h-3.5 w-3.5" aria-hidden /> Fetch SoilGrids modeled profile (supplementary)
+                    </>
+                  )}
+                </Button>
+              </CapabilityGate>
             }
           />
         }
@@ -534,20 +543,23 @@ function SoilSection({ farmId, tests, onSoilGrids, soilGridsPending }: { farmId:
       </QueryState>
 
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" className={cn('border-caution/40 text-caution hover:bg-caution/10 uppercase', MONO_BTN)} onClick={onSoilGrids} disabled={soilGridsPending}>
-          {soilGridsPending ? (
-            <>
-              <span className="anim-blink h-1.5 w-1.5 rounded-full bg-caution" aria-hidden /> Retrieving…
-            </>
-          ) : (
-            <>
-              <Mountain className="h-3.5 w-3.5" aria-hidden /> Fetch SoilGrids modeled profile (supplementary)
-            </>
-          )}
-        </Button>
+        <CapabilityGate capability="canWriteFarms">
+          <Button variant="outline" size="sm" className={cn('border-caution/40 text-caution hover:bg-caution/10 uppercase', MONO_BTN)} onClick={onSoilGrids} disabled={soilGridsPending}>
+            {soilGridsPending ? (
+              <>
+                <span className="anim-blink h-1.5 w-1.5 rounded-full bg-caution" aria-hidden /> Retrieving…
+              </>
+            ) : (
+              <>
+                <Mountain className="h-3.5 w-3.5" aria-hidden /> Fetch SoilGrids modeled profile (supplementary)
+              </>
+            )}
+          </Button>
+        </CapabilityGate>
       </div>
 
       {/* Manual entry */}
+      <CapabilityGate capability="canWriteFarms">
       <div className="mt-4 rounded-sm border border-edge bg-panel-2/40 p-3">
         <div className="flex items-center gap-1.5 text-xs font-medium text-dim">
           <Beaker className="h-3.5 w-3.5 text-signal" aria-hidden /> Enter a soil measurement (farmer or laboratory)
@@ -607,6 +619,7 @@ function SoilSection({ farmId, tests, onSoilGrids, soilGridsPending }: { farmId:
           )}
         </Button>
       </div>
+      </CapabilityGate>
     </HudPanel>
   );
 }

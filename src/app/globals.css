@@ -82,7 +82,8 @@
   --faint: #8294b5;
 
   /* Command accents */
-  --nasa: #fc3d21;
+  --nasa: #b3261e;
+  --nasa-contrast: #ff7a68;
   --signal: #45e39a;
   --aqua: #4cc3ff;
   --caution: #ffb224;
@@ -205,7 +206,7 @@
     font-size: 0.625rem;
     text-transform: uppercase;
     letter-spacing: 0.28em;
-    color: var(--nasa);
+    color: var(--nasa-contrast);
   }
   .kicker::before {
     content: "";

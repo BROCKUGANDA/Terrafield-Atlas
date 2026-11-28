@@ -16,18 +16,26 @@ export const POST = apiHandler((req, { correlationId }) => withIdempotency(req, 
   const parsed = await parseBody(req, schema);
   if (!parsed.ok) return parsed.res;
   const user = await rawDb.accountUser.findUniqueOrThrow({ where: { id: userId }, select: { email: true } });
+  const invitedEmail = normalizeEmail(user.email);
+  const hash = tokenHash(parsed.data.token);
   return {
     commit: async () => rawDb.$transaction(async (tx) => {
       const claimedAt = new Date();
-      const claimed = await tx.organizationInvitation.updateMany({
-        where: { tokenHash: tokenHash(parsed.data.token), acceptedAt: null, expiresAt: { gt: claimedAt } },
-        data: { acceptedAt: claimedAt },
-      });
-      if (claimed.count !== 1) return errorResponse(400, 'INVALID_INVITATION', 'invitation is invalid, expired, or belongs to another account', correlationId);
-      const invitation = await tx.organizationInvitation.findUniqueOrThrow({ where: { tokenHash: tokenHash(parsed.data.token) } });
-      if (normalizeEmail(invitation.email) !== normalizeEmail(user.email)) {
-        return errorResponse(400, 'INVALID_INVITATION', 'invitation is invalid, expired, or belongs to another account', correlationId);
-      }
+      const invitations = await tx.$queryRaw<Array<{
+        id: string;
+        organizationId: string;
+        role: string;
+      }>>`
+        UPDATE "OrganizationInvitation"
+        SET "acceptedAt" = ${claimedAt}
+        WHERE "tokenHash" = ${hash}
+          AND "acceptedAt" IS NULL
+          AND "expiresAt" > ${claimedAt}
+          AND lower(btrim("email")) = ${invitedEmail}
+        RETURNING "id", "organizationId", "role"
+      `;
+      const invitation = invitations[0];
+      if (!invitation) return errorResponse(400, 'INVALID_INVITATION', 'invitation is invalid, expired, or belongs to another account', correlationId);
       await tx.membership.upsert({
         where: { organizationId_userId: { organizationId: invitation.organizationId, userId } },
         create: { organizationId: invitation.organizationId, userId, role: invitation.role },

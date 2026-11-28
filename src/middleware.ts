@@ -22,7 +22,7 @@ export function middleware() {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://gibs.earthdata.nasa.gov https://eonet.gsfc.nasa.gov",
     "font-src 'self' data:",
-    "connect-src 'self' https://cloudflareinsights.com",
+    "connect-src 'self' https://cloudflareinsights.com https://gibs.earthdata.nasa.gov",
     "worker-src 'self' blob:",
     "manifest-src 'self'",
     "media-src 'self'",

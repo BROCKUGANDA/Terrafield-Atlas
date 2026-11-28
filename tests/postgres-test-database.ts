@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 
 const SCHEMA_NAME = /^[a-z][a-z0-9_]{0,50}$/;
@@ -80,9 +82,93 @@ export async function createEmptyPostgresTestDatabase(prefix: string): Promise<{
   };
 }
 
-export function deployMigrations(databaseUrl: string): ReturnType<typeof spawnSync> {
-  return spawnSync(process.execPath, [resolve('node_modules/prisma/build/index.js'), 'migrate', 'deploy'], {
-    cwd: process.cwd(),
+const PROJECT_ROOT = resolve(import.meta.dir, '..');
+const PRISMA_CLI = resolve(PROJECT_ROOT, 'node_modules/prisma/build/index.js');
+const SCHEMA_FILE = resolve(PROJECT_ROOT, 'prisma/schema.prisma');
+const MIGRATIONS_DIRECTORY = resolve(PROJECT_ROOT, 'prisma/migrations');
+
+const POSTGIS_EXTENSION_SQL = /^[\t ]*CREATE\s+EXTENSION\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"postgis"|postgis)(?:\s+SCHEMA\s+(?:"[^"]+"|[a-z_][a-z0-9_]*))?(?:\s+VERSION\s+(?:"[^"]+"|[a-z0-9_.]+))?\s*;[\t ]*(?:\r?\n|$)/gim;
+// Detect PostGIS types in SQL type positions without rejecting ordinary text
+// columns such as KnowledgeArticle."geography" TEXT.
+const SPATIAL_SQL_PATTERNS = [
+  /\b(?:st_[a-z0-9_]+|postgis_[a-z0-9_]+|(?:add|drop)(?:geometry|geography)column|dropgeometrytable|find_srid|populate_geometry_columns|probe_geometry_columns|update_geometry_srid|geom(?:from|to)[a-z0-9_]*|as(?:text|binary|ewkt|hexewkb|hexwkb|ewkb|geojson|gml|kml|svg|x3d)|box2d|box3d|geometry|geography)\s*\(/i,
+  /\b(?:returns|type)\s+(?:[a-z_][a-z0-9_]*\.)?"?(?:geometry|geography)"?\b/i,
+  /\bcast\s*\([^)]*\bas\s+(?:[a-z_][a-z0-9_]*\.)?"?(?:geometry|geography)"?\b/i,
+  /\bcreate\s+domain\s+(?:"[^"]+"|[a-z_][a-z0-9_]*)\s+as\s+(?:[a-z_][a-z0-9_]*\.)?"?(?:geometry|geography)"?\b/i,
+  /::\s*(?:[a-z_][a-z0-9_]*\.)?"?(?:geometry|geography)"?\b/i,
+  /(?:^|[,(])\s*(?:"[^"]+"|[a-z_][a-z0-9_]*)\s+(?:[a-z_][a-z0-9_]*\.)?"?(?:geometry|geography)"?\b/im,
+  /\badd\s+(?:column\s+)?(?:"[^"]+"|[a-z_][a-z0-9_]*)\s+(?:[a-z_][a-z0-9_]*\.)?"?(?:geometry|geography)"?\b/i,
+  /\b(?:(?:geometry|geography)_columns|spatial_ref_sys)\b/i,
+  /\bcreate\s+(?:or\s+replace\s+)?(?:function|procedure)\b[^)]*(?:\(|,)\s*(?:[a-z_][a-z0-9_]*\.)?(?:geometry|geography)\b/i,
+];
+
+function sqlWithoutCommentsAndLiterals(sql: string): string {
+  return sql
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/^\s*--.*$/gm, ' ')
+    .replace(/'(?:''|[^'])*'/g, "''");
+}
+
+export function prepareMigrationSqlWithoutPostgis(file: string, sql: string): string {
+  let removedExtensions = 0;
+  const withoutExtension = sql.replace(POSTGIS_EXTENSION_SQL, () => {
+    removedExtensions += 1;
+    return '';
+  });
+  const executableSql = sqlWithoutCommentsAndLiterals(withoutExtension);
+  const spatialMatch = SPATIAL_SQL_PATTERNS.map((pattern) => executableSql.match(pattern)).find((match) => match !== null);
+  if (spatialMatch) {
+    throw new Error(
+      `TERRAFIELD_TEST_WITHOUT_POSTGIS=1 cannot apply ${file}: spatial SQL uses ${spatialMatch[0]}. ` +
+      'Use a PostgreSQL test database with PostGIS for spatial migrations.',
+    );
+  }
+  if (removedExtensions === 0 && /\bcreate\s+extension\b[^;]*\bpostgis\b/i.test(sqlWithoutCommentsAndLiterals(sql))) {
+    throw new Error(`TERRAFIELD_TEST_WITHOUT_POSTGIS=1 could not safely omit the PostGIS extension in ${file}`);
+  }
+  return withoutExtension;
+}
+
+function deployMigrationsWithoutPostgis(databaseUrl: string): SpawnSyncReturns<string> {
+  const temporaryDirectory = mkdtempSync(join(tmpdir(), 'terrafield-test-migrations-'));
+  try {
+    const temporaryMigrations = join(temporaryDirectory, 'migrations');
+    const temporarySchema = join(temporaryDirectory, 'schema.prisma');
+    cpSync(MIGRATIONS_DIRECTORY, temporaryMigrations, { recursive: true });
+    copyFileSync(SCHEMA_FILE, temporarySchema);
+
+    const migrations = readdirSync(temporaryMigrations, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    for (const migration of migrations) {
+      const file = join(temporaryMigrations, migration, 'migration.sql');
+      const sql = readFileSync(file, 'utf8');
+      writeFileSync(file, prepareMigrationSqlWithoutPostgis(`${migration}/migration.sql`, sql));
+    }
+
+    // Prisma still owns migration ordering and `_prisma_migrations` history;
+    // its checksums describe the sanitized SQL actually applied to this
+    // disposable database. Production migrations on disk are never changed.
+    const result = spawnSync(process.execPath, [PRISMA_CLI, 'migrate', 'deploy', '--schema', temporarySchema], {
+      cwd: PROJECT_ROOT,
+      env: { ...process.env, DATABASE_URL: databaseUrl },
+      encoding: 'utf8',
+      timeout: 300_000,
+    });
+    if (result.error) throw result.error;
+    return result;
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+}
+
+export function deployMigrations(databaseUrl: string): SpawnSyncReturns<string> {
+  if (process.env.TERRAFIELD_TEST_WITHOUT_POSTGIS === '1') {
+    return deployMigrationsWithoutPostgis(databaseUrl);
+  }
+  return spawnSync(process.execPath, [PRISMA_CLI, 'migrate', 'deploy'], {
+    cwd: PROJECT_ROOT,
     env: { ...process.env, DATABASE_URL: databaseUrl },
     encoding: 'utf8',
     timeout: 300_000,
