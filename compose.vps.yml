@@ -3,12 +3,29 @@ name: terrafield-atlas
 # VPS overlay: use the existing Coolify Traefik edge instead of starting the
 # bundled Caddy listener. Public TLS is terminated at Cloudflare; Traefik also
 # holds a Let's Encrypt certificate for origin HTTPS.
+x-owner-database: &owner-database postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@terrafield-postgres:5432/${POSTGRES_DB:-terrafield}?schema=public
+x-app-database: &app-database postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@terrafield-postgres:5432/${POSTGRES_DB:-terrafield}?schema=public&options=-c%20role%3Dterrafield_app
+
 services:
   caddy:
     profiles: ["disabled"]
 
+  postgres:
+    networks:
+      private:
+        aliases: [terrafield-postgres]
+
+  redis:
+    networks:
+      private:
+        aliases: [terrafield-redis]
+
   web:
     networks: [edge, private, coolify]
+    environment:
+      DATABASE_URL: *owner-database
+      TENANT_DATABASE_URL: *app-database
+      REDIS_URL: redis://terrafield-redis:6379
     labels:
       traefik.enable: "true"
       traefik.http.routers.terrafield.rule: "Host(`terrafieldatlas.us`)"
@@ -22,6 +39,10 @@ services:
 
   web-secondary:
     networks: [edge, private, coolify]
+    environment:
+      DATABASE_URL: *owner-database
+      TENANT_DATABASE_URL: *app-database
+      REDIS_URL: redis://terrafield-redis:6379
     labels:
       traefik.enable: "true"
       traefik.http.routers.terrafield.rule: "Host(`terrafieldatlas.us`)"
