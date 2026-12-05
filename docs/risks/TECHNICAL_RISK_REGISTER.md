@@ -42,6 +42,7 @@ Scoring: likelihood and impact are Low/Medium/High/Critical. Status is Open, Mit
 | R-035 | Raster dataset guard rejects advertised uploads and files are not malware-scanned | High | Critical | Mitigating | `account-access.ts`, raster routes | Bounded multipart, consistent guard, quarantine/scan state |
 | R-036 | Dependency release removes subpath files and breaks production build (lodash 4.18.0 vs recharts `lodash/flatMap`) | High | High | Closed | `package.json` overrides, `bun.lock` | Override pin lodash 4.17.21; frozen-lockfile installs; CI build gate before deploy |
 | R-037 | Auto-promote chain silently stops at main: GITHUB_TOKEN pushes do not trigger deploy workflows | High | High | Mitigating | `.github/workflows/promote.yml`, `.github/workflows/deploy.yml` | Promote dispatches `deploy.yml` on main after push (`actions: write`); verify first promoted deploy run end-to-end before relying on unattended promotion |
+| R-038 | Self-hosted runner on the production VPS executes workflow code with docker-group privilege; untrusted PR code would compromise the host | Medium | Critical | Mitigating | `deploy/scripts/install-github-runner.sh`, `docs/operations/SELF_HOSTED_RUNNER.md` | Repo-scoped runner, private repo, owner-only triggers; never run fork/untrusted PR jobs on this runner; migrate PR CI to hosted/ephemeral runners if external contributors are admitted |
 
 ## Review cadence
 

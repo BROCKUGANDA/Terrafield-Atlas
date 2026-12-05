@@ -52,8 +52,15 @@ export const POST = apiHandler((req, { correlationId }) => withIdempotency(req, 
 
   return {
     commit: async (tx) => {
+      const orgId = crypto.randomUUID();
+      // Bootstrap: the new org has no membership yet, so can_access_org() is
+      // false for it. Set organization context so the INSERT ... RETURNING row
+      // satisfies the SELECT RLS policy (id = current_organization_id()).
+      // Transaction-local (true) — does not leak outside this tx.
+      await tx.$executeRaw`SELECT set_config('app.organization_id', ${orgId}, true)`;
       const organization = await tx.organization.create({
         data: {
+          id: orgId,
           name: parsed.data.name,
           slug,
           country: parsed.data.country ?? null,

@@ -185,7 +185,12 @@ export function tenantRoleUrl(databaseUrl: string): string {
 }
 
 export async function enableTenantRlsTest(databaseUrl: string): Promise<void> {
-  if (process.env.TENANT_RLS_TEST !== '1') return;
+  const wantsRls = process.env.TENANT_RLS_TEST === '1';
+  const tenantUrlConfigured = Boolean(process.env.TENANT_DATABASE_URL?.trim());
+  if (!wantsRls && !tenantUrlConfigured) return;
+  // Always point the scoped client at the per-test schema (ambient CI env may
+  // carry the base URL without a schema param, which would route RLS-bound
+  // queries to public and hide test data).
   process.env.TENANT_DATABASE_URL = tenantRoleUrl(databaseUrl);
   // Schema-scoped test databases are not covered by the migration's
   // `public`-schema grants; give the app role access to the active schema.
@@ -198,6 +203,12 @@ export async function enableTenantRlsTest(databaseUrl: string): Promise<void> {
         EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO terrafield_app', s);
         EXECUTE format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %I TO terrafield_app', s);
       END $$;`);
+  } catch (err) {
+    // Local/partial Postgres setups may lack the terrafield_app role; keep the
+    // schema-correct tenant URL (tenant-db resolves schema from DATABASE_URL
+    // too) but do not fail the whole suite when RLS was not explicitly opted in.
+    if (wantsRls) throw err;
+    process.env.TENANT_DATABASE_URL = '';
   } finally {
     await client.$disconnect();
   }

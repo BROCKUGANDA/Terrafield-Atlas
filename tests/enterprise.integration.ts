@@ -92,6 +92,7 @@ if (process.env.ENTERPRISE_TEST_WORKER !== '1') {
   test('plan limits are enforced server-side and successful jobs are metered once', async () => {
     await ensurePlans();
     const explorer = await db.plan.findUniqueOrThrow({ where: { code: 'explorer' } });
+    const originalExplorerEntitlements = explorer.entitlementsJson;
     await db.plan.update({ where: { id: explorer.id }, data: { entitlementsJson: JSON.stringify({ limits: { farms: 0, processing_jobs_per_month: 0, api_requests_per_day: 0, reports_per_month: 0, ai_runs_per_month: 0, storage_mb: 0 }, capabilities: { organization: false, api_access: false, webhooks: false, advanced_analytics: false } }) } });
     expect((await farmRoutes.POST(request('farms', 'POST', cookies[0], { name: 'Quota farm', centroidLat: 1, centroidLon: 2 }), ctx())).status).toBe(402);
     const professional = await db.plan.findUniqueOrThrow({ where: { code: 'professional' } });
@@ -99,6 +100,7 @@ if (process.env.ENTERPRISE_TEST_WORKER !== '1') {
     const billing = await billingRoutes.GET(request('billing', 'GET', cookies[0]), ctx());
     expect(billing.status).toBe(200);
     expect((await billing.json()).entitlements.capabilities.api_access).toBe(true);
+    await db.plan.update({ where: { id: explorer.id }, data: { entitlementsJson: originalExplorerEntitlements } });
   });
 
   test('API keys are hashed, scoped, revocable, and tenant-aware', async () => {
@@ -149,7 +151,7 @@ if (process.env.ENTERPRISE_TEST_WORKER !== '1') {
       nodata: -9999, resolution: [0.025, 0.025],
     };
     const result = {
-      artifactRef: 'raster:test-asset-ref',
+      artifactRef: 'raster:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
       artifactBytes: 128,
       artifactScan: { status: 'clean', scanner: 'test-scanner', scannedAt: '2026-11-28T00:00:00.000Z' },
       metadata: {
@@ -169,7 +171,7 @@ if (process.env.ENTERPRISE_TEST_WORKER !== '1') {
       limitations: [],
     };
     const asset = await persistRasterAsset({ context, filename: 'sample.nc', result });
-    expect(asset.artifactRef).toMatch(/^raster:[a-f0-9]{24}:test-asset-ref$/);
+    expect(asset.artifactRef).toMatch(/^raster:[a-f0-9]{24}:[a-f0-9]{64}$/);
     const stored = await db.rasterAsset.findUniqueOrThrow({ where: { id: asset.assetId } });
     expect(stored.ownerId).toBe(users[0].id);
     expect(stored.format).toBe('netcdf');

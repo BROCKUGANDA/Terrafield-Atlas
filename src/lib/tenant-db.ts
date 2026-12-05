@@ -13,7 +13,21 @@ if (process.env.NODE_ENV !== 'production') globalForPrisma.__terraRawPrisma = ra
  * anonymous public reads). Auth, migrations and worker work keep DATABASE_URL
  * (the owner role) and bypass RLS by design.
  */
-const tenantUrl = process.env.TENANT_DATABASE_URL?.trim();
+const tenantUrlRaw = process.env.TENANT_DATABASE_URL?.trim();
+function resolvedTenantUrl(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const tenant = new URL(raw);
+    if (tenant.searchParams.has('schema')) return raw;
+    const base = new URL(process.env.DATABASE_URL || '');
+    const schema = base.searchParams.get('schema');
+    if (schema) tenant.searchParams.set('schema', schema);
+    return tenant.toString();
+  } catch {
+    return raw;
+  }
+}
+const tenantUrl = resolvedTenantUrl(tenantUrlRaw);
 const scopedClient = tenantUrl
   ? (globalForPrisma.__terraTenantPrisma ?? new PrismaClient({ datasources: { db: { url: tenantUrl } }, log: ['warn', 'error'] }))
   : rawClient;
@@ -24,7 +38,7 @@ const tenantStorage = new AsyncLocalStorage<TenantContext | null>();
 /** Schema of the tenant connection; policies resolve helper tables there. */
 const databaseSchema = (() => {
   try {
-    const url = new URL(process.env.TENANT_DATABASE_URL?.trim() || process.env.DATABASE_URL || '');
+    const url = new URL(tenantUrl || process.env.DATABASE_URL || '');
     return url.searchParams.get('schema') || 'public';
   } catch {
     return 'public';
