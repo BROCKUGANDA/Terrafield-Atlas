@@ -23,10 +23,18 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
       - name: Promote dev to staging
         if: github.ref == 'refs/heads/dev'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           git checkout staging
           git merge --ff-only origin/dev || git merge -X theirs origin/dev -m "chore: promote dev to staging"
           git push origin staging
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPO/actions/workflows/promote.yml/dispatches" \
+            -d '{"ref":"staging"}'
       - name: Promote staging to main
         if: github.ref == 'refs/heads/staging'
         run: |
