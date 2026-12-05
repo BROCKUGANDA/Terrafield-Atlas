@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
-import { createEmptyPostgresTestDatabase, deployMigrations } from './postgres-test-database';
+import { createEmptyPostgresTestDatabase, deployMigrations, enableTenantRlsTest } from './postgres-test-database';
 
 /**
  * Verifies the production wiring: the tenant Prisma proxy (TENANT_DATABASE_URL)
@@ -9,9 +9,9 @@ import { createEmptyPostgresTestDatabase, deployMigrations } from './postgres-te
  */
 const database = await createEmptyPostgresTestDatabase('tenant_proxy');
 process.env.DATABASE_URL = database.url;
-process.env.TENANT_DATABASE_URL = `${database.url}${database.url.includes("?") ? "&" : "?"}options=-c%20role%3Dterrafield_app`;
 const setup = deployMigrations(database.url);
 if (setup.status !== 0) throw new Error(`${setup.stdout}\n${setup.stderr}`);
+await enableTenantRlsTest(database.url);
 
 const { db, rawDb, withTenantContext } = await import('@/lib/db');
 const suffix = crypto.randomUUID().slice(0, 8);
