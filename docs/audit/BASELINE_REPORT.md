@@ -86,3 +86,11 @@ These are preserved baseline capabilities; they are not all independently live-v
 ## 6. Baseline conclusion
 
 Workstream 0 establishes a usable production foundation and a large, explicit transformation backlog. The correct path is additive domain expansion with preserved honesty contracts, not rewrite. Integration/RLS/provider/restore claims remain unverified until disposable PostgreSQL, real provider acceptance and restore evidence are available.
+
+## 7. 2026-12-05 addendum — branch consolidation, auto-version/deploy/promote
+
+- Branch topology before consolidation: `origin/main` = `origin/dev` = `origin/staging` at `7a42b55`; `flagship/terrafield-transformation` strictly 8 commits ahead, 0 behind (fast-forward). Sole divergent remote branch: `origin/codspeed/setup-benchmarks` (1 commit, `7e31ca9`).
+- Consolidation: cherry-picked `7e31ca9` onto flagship as `a519ef4`, adapted to current APIs (`analyzeTrend` FDR now applied across a result family via `applyTrendFdr`; `seasonalMannKendall` requires explicit `yearsBySeason`). Verified tsc/eslint clean, `vitest bench` 8/8 pass. Flagship then fast-forward promoted dev → staging → main through `.github/workflows/promote.yml`.
+- Auto-promote defect fixed (`cbfc954`): a `GITHUB_TOKEN` push to `main` does not trigger `deploy.yml`; promote now dispatches `deploy.yml` on `main` after the staging→main push (`actions: write` permission added).
+- Auto-version: added `release-please-config.json` + `.release-please-manifest.json` pinned at `0.6.0` (no config/manifest existed; git tags stopped at `v0.3.0` while `package.json` had been manually bumped to 0.6.0).
+- Production build was broken by lodash 4.18.0 (dropped per-method subpath files such as `lodash/flatMap` imported by recharts es6); fixed by overriding lodash to 4.17.21. Baseline rerun evidence: `docs/testing/BASELINE_TEST_REPORT.md` 2026-12-05 addendum.

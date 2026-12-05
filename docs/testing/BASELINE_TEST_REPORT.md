@@ -64,3 +64,18 @@ Coverage existence is not equivalent to a passing baseline. Synthetic fetch fixt
 - Browser acceptance against a built local/staging stack.
 - Actual provider acceptance and delivery evidence.
 - Backup restore drill.
+
+## 2026-12-05 addendum — branch-consolidation baseline rerun
+
+Runtime: Bun 1.4.2, Windows x64. Cache-backed tests run against a disposable local Redis (Scoop `redis-server`, port 6399, prefix `terrafield:baseline:`). PostgreSQL/PostGIS suites were not run locally (no Docker/PostGIS on this host; Scoop PostgreSQL 18 has no PostGIS extension) — CI `ci.yml` disposable `postgis/postgis:16-3.4` + Redis services remain canonical and gate deploy.
+
+| Gate | Exit | Summary |
+|---|---|---|
+| `bun install --frozen-lockfile` | 0 | 495 packages; after lock updates 837 installs checked, no changes |
+| `bun run lint` | 0 | 0 errors, 2 warnings (`landing.tsx` unused vars) |
+| `bun run typecheck` | 0 | Clean, including `bench/` after CodSpeed API adaptation |
+| `bun run test` (no services) | 1 | 353 pass / 49 fail / 1 error — every failure is `REDIS_URL is not configured` |
+| `bun run test` (local Redis) | 1 | 415 pass / 8 fail — remaining failures are `DATABASE_URL`/`TEST_DATABASE_URL` isolated-process integration suites (account security, onchain, SSE, private fires, POWER/trends, watchlist, system-status 503) requiring disposable PostGIS; local `.env` `DATABASE_URL` is a stale SQLite `file:` URL (R-004) |
+| `bun run build` | 1 → 0 | Initially failed `Module not found: lodash/flatMap` (recharts es6 → lodash 4.18.0 dropped subpath files). Fixed by lodash 4.17.21 override; rebuild exits 0 |
+| `vitest bench` (stats, rotation, fires) | 0 | 8/8 benchmark tests pass |
+| `test:integration`, `test:rls`, restore drill, raster suites | — | Not run locally (no Docker/PostGIS host); CI-gated, canonical evidence is the GitHub Actions run on the promoted `main` |
