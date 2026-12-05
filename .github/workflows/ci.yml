@@ -18,34 +18,35 @@ jobs:
   build-test:
     runs-on: [self-hosted, linux, x64, terrafield-vps]
     timeout-minutes: 30
-    services:
-      postgres:
-        image: postgis/postgis:16-3.4
-        ports: ["55434:5432"]
-        env:
-          POSTGRES_DB: terrafield_test
-          POSTGRES_HOST_AUTH_METHOD: trust
-        options: >-
-          --health-cmd "pg_isready -U postgres -d terrafield_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-      redis:
-        image: redis:7-alpine
-        ports: ["56380:6379"]
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     env:
-      DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test
-      TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test
-      REDIS_URL: redis://127.0.0.1:56380/15
-      TEST_REDIS_URL: redis://127.0.0.1:56380/15
       REDIS_KEY_PREFIX: "terrafield:ci:"
     steps:
       - uses: actions/checkout@v4
+      - name: Start test dependencies (dynamic host ports)
+        run: |
+          set -euo pipefail
+          # Bare-metal self-hosted runner cannot resolve service-container
+          # hostnames, so publish to 127.0.0.1 with an ephemeral host port.
+          # A fixed port collides with other stacks on the shared host.
+          docker rm -f tf-ci-pg tf-ci-redis >/dev/null 2>&1 || true
+          docker run -d --name tf-ci-pg \
+            -e POSTGRES_DB=terrafield_test -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -p 127.0.0.1::5432 postgis/postgis:16-3.4
+          docker run -d --name tf-ci-redis -p 127.0.0.1::6379 redis:7-alpine
+          for _ in $(seq 1 60); do
+            docker exec tf-ci-pg pg_isready -U postgres -d terrafield_test >/dev/null 2>&1 && break
+            sleep 1
+          done
+          docker exec tf-ci-pg pg_isready -U postgres -d terrafield_test
+          PG_PORT=$(docker port tf-ci-pg 5432/tcp | head -n1 | sed 's/.*://')
+          REDIS_PORT=$(docker port tf-ci-redis 6379/tcp | head -n1 | sed 's/.*://')
+          echo "PG_PORT=$PG_PORT" >> "$GITHUB_ENV"
+          echo "REDIS_PORT=$REDIS_PORT" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=postgresql://postgres@127.0.0.1:$PG_PORT/terrafield_test" >> "$GITHUB_ENV"
+          echo "TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:$PG_PORT/terrafield_test" >> "$GITHUB_ENV"
+          echo "REDIS_URL=redis://127.0.0.1:$REDIS_PORT/15" >> "$GITHUB_ENV"
+          echo "TEST_REDIS_URL=redis://127.0.0.1:$REDIS_PORT/15" >> "$GITHUB_ENV"
+          echo "postgres 127.0.0.1:$PG_PORT · redis 127.0.0.1:$REDIS_PORT"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
@@ -65,7 +66,7 @@ jobs:
       - name: Integration tests
         run: bun run test:integration
         env:
-          TENANT_DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test?options=-c%20role%3Dterrafield_app
+          TENANT_DATABASE_URL: postgresql://postgres@127.0.0.1:${{ env.PG_PORT }}/terrafield_test?options=-c%20role%3Dterrafield_app
       - name: PostgreSQL backup and restore drill
         run: bun run test:restore
         env:
@@ -73,11 +74,11 @@ jobs:
       - name: PostgreSQL RLS and tenant proxy isolation
         run: bun run test:rls
         env:
-          TENANT_DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test?options=-c%20role%3Dterrafield_app
+          TENANT_DATABASE_URL: postgresql://postgres@127.0.0.1:${{ env.PG_PORT }}/terrafield_test?options=-c%20role%3Dterrafield_app
       - name: Tenant database proxy integration
         run: bun test ./tests/tenant-rls.integration.ts
         env:
-          TENANT_DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test?options=-c%20role%3Dterrafield_app
+          TENANT_DATABASE_URL: postgresql://postgres@127.0.0.1:${{ env.PG_PORT }}/terrafield_test?options=-c%20role%3Dterrafield_app
       - name: Enterprise Compose configuration
         run: |
           POSTGRES_PASSWORD=test NEXTAUTH_SECRET=test NEXTAUTH_URL=http://localhost:3000 \
@@ -87,6 +88,9 @@ jobs:
         run: bun run build
         env:
           NODE_ENV: production
+      - name: Stop test dependencies
+        if: always()
+        run: docker rm -f tf-ci-pg tf-ci-redis >/dev/null 2>&1 || true
 
   raster-tests:
     runs-on: [self-hosted, linux, x64, terrafield-vps]
