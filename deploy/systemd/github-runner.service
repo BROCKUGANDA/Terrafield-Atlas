@@ -1,0 +1,17 @@
+[Unit]
+Description=GitHub Actions Runner (TerraField Atlas, repo-scoped)
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+User=__RUNNER_USER__
+Group=docker
+WorkingDirectory=__INSTALL_DIR__
+ExecStart=__INSTALL_DIR__/run.sh
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=180
+
+[Install]
+WantedBy=multi-user.target

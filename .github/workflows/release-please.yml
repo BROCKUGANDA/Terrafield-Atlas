@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   release-please:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, terrafield-vps]
     steps:
       - id: release
         uses: googleapis/release-please-action@v4
