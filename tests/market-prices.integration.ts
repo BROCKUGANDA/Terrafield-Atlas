@@ -1,7 +1,6 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, expect, spyOn, test } from 'bun:test';
 import { NextRequest } from 'next/server';
 import { createPostgresTestDatabase, deployMigrations } from './postgres-test-database';
-import { createFetchMock } from './fetch-mock';
 
 const database = await createPostgresTestDatabase('market_semantics');
 process.env.DATABASE_URL = database.url;
@@ -12,7 +11,8 @@ if (migration.status !== 0) throw new Error(`${migration.stdout}\n${migration.st
 const { db } = await import('@/lib/db');
 const { ingestMarketPrices, queryMarketPrices } = await import('@/lib/markets');
 const { GET } = await import('@/app/api/v1/markets/prices/route');
-const originalFetch = globalThis.fetch;
+import * as http from '@/lib/http';
+
 const csvUrl = 'https://data.humdata.org/test-market-prices.csv';
 const csv = [
   'date,admin1,market,market_id,commodity,commodity_id,unit,pricetype,currency,price,category,source_record_id',
@@ -21,7 +21,6 @@ const csv = [
 ].join('\r\n');
 
 afterAll(async () => {
-  globalThis.fetch = originalFetch;
   await db.$disconnect();
   await database.drop();
 });
@@ -29,18 +28,19 @@ afterAll(async () => {
 test('market ingestion persists type, area, source identity and filters incomparable series', async () => {
   let packageCalls = 0;
   let csvCalls = 0;
-  globalThis.fetch = createFetchMock(async (input) => {
-    const url = input instanceof Request ? input.url : String(input);
+  const fetchSpy = spyOn(http, 'resilientFetch').mockImplementation(async (url: string) => {
     if (url.includes('/api/3/action/package_show')) {
       packageCalls++;
-      return Response.json({ success: true, result: {
+      const body = new TextEncoder().encode(JSON.stringify({ success: true, result: {
         title: 'Uganda food prices',
         resources: [{ id: 'resource-csv', name: 'market-prices.csv', format: 'CSV', url: csvUrl, last_modified: '2026-11-20T00:00:00Z' }],
-      } });
+      } })).buffer;
+      return { ok: true, status: 200, body, latencyMs: 1, attempts: 1 };
     }
     if (url.includes('test-market-prices.csv')) {
       csvCalls++;
-      return new Response(csv, { status: 200, headers: { 'content-type': 'text/csv' } });
+      const body = new TextEncoder().encode(csv).buffer;
+      return { ok: true, status: 200, body, latencyMs: 1, attempts: 1 };
     }
     throw new Error(`unexpected market test URL: ${url}`);
   });
@@ -78,4 +78,5 @@ test('market ingestion persists type, area, source identity and filters incompar
   expect(packageCalls).toBe(2);
   expect(csvCalls).toBe(2);
   expect(await db.marketPrice.count()).toBe(2);
+  fetchSpy.mockRestore();
 });
