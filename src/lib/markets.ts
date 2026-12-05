@@ -68,11 +68,16 @@ export function aggregateMonthlyPrices(
     });
 }
 
+export type MarketPriceType = 'retail' | 'unknown';
+export type MarketValidationStatus = 'structurally_valid' | 'legacy_unverified';
+
 export interface MarketQueryInput {
   commodityId?: string;
   marketId?: string;
   unit?: string;
   currency?: string;
+  priceType?: MarketPriceType;
+  validationStatus?: MarketValidationStatus;
   from?: string;
   to?: string;
 }
@@ -99,6 +104,9 @@ export interface MarketQueryResult {
     marketId: string | null;
     unit: string | null;
     currency: string | null;
+    priceType: MarketPriceType | null;
+    validationStatus: MarketValidationStatus | null;
+    administrativeArea: string | null;
   };
   coverage: {
     storedRows: number;
@@ -108,6 +116,8 @@ export interface MarketQueryResult {
     truncated: boolean;
     commodities: { id: string; name: string; observations: number }[];
     markets: { id: string; name: string; observations: number }[];
+    priceTypes: { id: MarketPriceType; observations: number }[];
+    validationStatuses: { id: MarketValidationStatus; observations: number }[];
   };
   series: MonthlyPriceAggregate[];
   provenance: {
@@ -203,14 +213,53 @@ export async function queryMarketPrices(input: MarketQueryInput = {}): Promise<M
 
   const commodityId = input.commodityId ?? commodities[0]?.id ?? null;
   const marketId = input.marketId ?? null;
+  const typeScope = {
+    countryCode: MARKET_COUNTRY_CODE,
+    priceDate,
+    ...(commodityId ? { commodityId } : {}),
+    ...(marketId ? { marketId } : {}),
+  };
+  const combinationGroups = commodityId ? await db.marketPrice.groupBy({
+    by: ['priceType', 'validationStatus'],
+    where: typeScope,
+    _count: { _all: true },
+    orderBy: [{ priceType: 'asc' }, { validationStatus: 'asc' }],
+  }) : [];
+  const typeCounts = new Map<MarketPriceType, number>();
+  const validationCounts = new Map<MarketValidationStatus, number>();
+  for (const group of combinationGroups) {
+    const type = group.priceType as MarketPriceType;
+    const status = group.validationStatus as MarketValidationStatus;
+    typeCounts.set(type, (typeCounts.get(type) ?? 0) + group._count._all);
+    validationCounts.set(status, (validationCounts.get(status) ?? 0) + group._count._all);
+  }
+  const priceTypes = [...typeCounts].map(([id, observations]) => ({ id, observations }))
+    .sort((a, b) => b.observations - a.observations || a.id.localeCompare(b.id));
+  const validationStatuses = [...validationCounts].map(([id, observations]) => ({ id, observations }))
+    .sort((a, b) => b.observations - a.observations || a.id.localeCompare(b.id));
+  const candidates = combinationGroups.filter((group) =>
+    (!input.priceType || group.priceType === input.priceType) &&
+    (!input.validationStatus || group.validationStatus === input.validationStatus),
+  );
+  const preferred = [...candidates].sort((a, b) => {
+    const aStatusRank = input.validationStatus ? 0 : a.validationStatus === 'structurally_valid' ? 0 : 1;
+    const bStatusRank = input.validationStatus ? 0 : b.validationStatus === 'structurally_valid' ? 0 : 1;
+    return aStatusRank - bStatusRank || b._count._all - a._count._all || a.priceType.localeCompare(b.priceType);
+  })[0];
+  const priceType = input.priceType ?? (preferred?.priceType as MarketPriceType | undefined) ?? null;
+  const validationStatus = input.validationStatus ?? (preferred?.validationStatus as MarketValidationStatus | undefined) ?? null;
   const baseWhere = commodityId
     ? {
-      countryCode: MARKET_COUNTRY_CODE,
-      priceDate,
-      commodityId,
-      ...(marketId ? { marketId } : {}),
+      ...typeScope,
+      ...(priceType ? { priceType } : {}),
+      ...(validationStatus ? { validationStatus } : {}),
     }
     : null;
+  const selectedMarket = baseWhere && marketId ? await db.marketPrice.findFirst({
+    where: baseWhere,
+    select: { administrativeArea: true },
+    orderBy: [{ priceDate: 'desc' }, { id: 'desc' }],
+  }) : null;
 
   let unit = input.unit ?? null;
   let currency = input.currency ?? null;
@@ -243,7 +292,7 @@ export async function queryMarketPrices(input: MarketQueryInput = {}): Promise<M
   return {
     countryCode: MARKET_COUNTRY_CODE,
     range,
-    selection: { commodityId, marketId, unit, currency },
+    selection: { commodityId, marketId, unit, currency, priceType, validationStatus, administrativeArea: selectedMarket?.administrativeArea ?? null },
     coverage: {
       storedRows,
       firstDate: iso(firstDate),
@@ -252,6 +301,8 @@ export async function queryMarketPrices(input: MarketQueryInput = {}): Promise<M
       truncated,
       commodities,
       markets,
+      priceTypes,
+      validationStatuses,
     },
     series,
     provenance: {
@@ -266,7 +317,7 @@ export async function queryMarketPrices(input: MarketQueryInput = {}): Promise<M
       resourceUrl: latestIngestion?.resourceUrl || null,
       resourceUpdatedAt: iso(latestIngestion?.resourceUpdatedAt),
       latestIngestion: latestIngestion ? serializeIngestion(latestIngestion) : null,
-      note: 'Nominal retail market-survey prices in local currency per stated unit, aggregated as a monthly median with min/max and sample count. Missing market-months are not zero, and these observations are not forecasts, farm-gate contract prices or a basis for yield/profit claims.',
+      note: 'Nominal market-survey prices are aggregated only within one reported price type, validation status, unit and currency. Unspecified price types and legacy unverified rows remain explicitly labeled. Missing market-months are not zero; values are not forecasts or farm-gate profit evidence.',
     },
   };
 }
@@ -332,6 +383,10 @@ export async function ingestMarketPrices(options: {
       price: row.price,
       priceDate: row.priceDate,
       category: row.category,
+      priceType: row.priceType,
+      administrativeArea: row.admin1,
+      sourceRecordId: row.sourceRecordId,
+      validationStatus: 'structurally_valid',
       retrievedAt: fetched.retrievedAt,
     }));
     if (options.signal?.aborted) {

@@ -15,27 +15,42 @@ import { createFetchMock } from './fetch-mock';
  */
 
 const NOW = new Date('2026-11-25T00:00:00.000Z');
-const HEADER = 'date,admin1,market,market_id,commodity,commodity_id,unit,pricetype,currency,price,category\r\n';
+const HEADER = 'date,admin1,market,market_id,commodity,commodity_id,unit,pricetype,currency,price,category,source_record_id\r\n';
 
-test('CSV parser handles quoted commas, doubled quotes, CRLF and short rows', () => {
+test('CSV parser preserves reported price type, administrative area and source row ID', () => {
   const csv = HEADER
-    + '2026-01-15,Kampala,"Owino, Central",258,Maize,51,KG,Retail,UGX,"1,200.50",cereals and tubers\r\n'
-    + '2026-02-15,Kampala,"Owino ""Main"" Market",258,Maize,51,KG,Retail,UGX,1300,cereals and tubers\r\n'
+    + '2026-01-15,Kampala,"Owino, Central",258,Maize,51,KG,Retail,UGX,"1,200.50",cereals and tubers,wfp-row-001\r\n'
+    + '2026-02-15,Kampala,"Owino ""Main"" Market",258,Maize,51,KG,Retail,UGX,1300,cereals and tubers,wfp-row-002\r\n'
     + '2026-02-15,Kampala,Owino,258\r\n'
-    + '2026-02-15,Kampala,Owino,258,Maize,51,KG,Wholesale,UGX,900,cereals and tubers\r\n';
+    + '2026-02-15,Kampala,Owino,258,Maize,51,KG,Wholesale,UGX,900,cereals and tubers,wfp-row-003\r\n';
 
   const parsed = parseWfpCsv(csv, { now: NOW });
 
   expect(parsed.rows).toHaveLength(2);
   expect(parsed.rows[0].marketName).toBe('Owino, Central');
   expect(parsed.rows[0].price).toBe(1200.5);
+  expect(parsed.rows[0]).toMatchObject({ admin1: 'Kampala', priceType: 'retail', sourceRecordId: 'wfp-row-001' });
   expect(parsed.rows[1].marketName).toBe('Owino "Main" Market');
   expect(parsed.rows[1].priceDate.toISOString()).toBe('2026-02-15T00:00:00.000Z');
+  expect(parsed.rows[1].sourceRecordId).toBe('wfp-row-002');
   expect(parsed.counts.rowsRead).toBe(4);
   expect(parsed.counts.accepted).toBe(2);
   expect(parsed.counts.skipped).toBe(2);
   expect(parsed.counts.reasons.shortRow).toBe(1);
   expect(parsed.counts.reasons.priceType).toBe(1);
+});
+
+test('missing or blank price type remains unknown and never dedupes with retail', () => {
+  const csv = HEADER
+    + '2026-02-15,Kampala,Owino,258,Maize,51,KG,Retail,UGX,1300,cereals,wfp-retail\r\n'
+    + '2026-02-15,Kampala,Owino,258,Maize,51,KG,,UGX,900,cereals,wfp-unknown\r\n';
+  const parsed = parseWfpCsv(csv, { now: NOW });
+  expect(parsed.rows).toHaveLength(2);
+  expect(parsed.rows.map((row) => row.priceType).sort()).toEqual(['retail', 'unknown']);
+
+  const headerWithoutType = 'date,admin1,market,market_id,commodity,commodity_id,unit,currency,price,category\r\n';
+  const noType = parseWfpCsv(`${headerWithoutType}2026-02-15,Kampala,Owino,258,Maize,51,KG,UGX,900,cereals\r\n`, { now: NOW });
+  expect(noType.rows[0].priceType).toBe('unknown');
 });
 
 test('CSV parser keeps only the most recent 24 months and positive prices', () => {

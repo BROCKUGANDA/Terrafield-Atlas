@@ -41,10 +41,12 @@ function MarketPriceChart({
   series,
   unit,
   currency,
+  priceType,
 }: {
   series: MarketSeriesPoint[];
   unit: string | null;
   currency: string | null;
+  priceType: string | null;
 }) {
   const data = useMemo(() => series.map((point) => ({
     ...point,
@@ -64,7 +66,7 @@ function MarketPriceChart({
   return (
     <div
       role="img"
-      aria-label={`Monthly median ${denomination} price with minimum and maximum band, ${data.length} months`}
+      aria-label={`Monthly median ${priceType ?? 'unspecified type'} ${denomination} price with minimum and maximum band, ${data.length} months`}
       className="w-full"
       style={{ height: 300 }}
     >
@@ -126,14 +128,18 @@ export function MarketsView() {
 
   const [commodityId, setCommodityId] = useState('');
   const [marketId, setMarketId] = useState('all');
+  const [priceType, setPriceType] = useState<'default' | 'retail' | 'unknown'>('default');
+  const [validationStatus, setValidationStatus] = useState<'default' | 'structurally_valid' | 'legacy_unverified'>('default');
 
   const selected = useQuery({
-    queryKey: ['market-prices', commodityId, marketId],
+    queryKey: ['market-prices', commodityId, marketId, priceType, validationStatus],
     queryFn: () => api.marketPrices({
       commodityId: commodityId || undefined,
       marketId: marketId === 'all' ? undefined : marketId,
+      priceType: priceType === 'default' ? undefined : priceType,
+      validationStatus: validationStatus === 'default' ? undefined : validationStatus,
     }),
-    enabled: commodityId !== '' || marketId !== 'all',
+    enabled: commodityId !== '' || marketId !== 'all' || priceType !== 'default' || validationStatus !== 'default',
     retry: 1,
   });
 
@@ -183,7 +189,7 @@ export function MarketsView() {
       <SectionHeader
         kicker="Field Planning · Market intelligence"
         title="Market Prices"
-        description="Monthly median retail prices for Uganda market surveys published by WFP/FIT Uganda via HDX. Coverage, sample counts and provenance are shown with every series; missing months are never interpolated."
+        description="Nominal HDX/WFP Uganda market-survey prices, separated by reported type, stated unit and currency. Missing types stay unknown; these data are not forecasts or farm-gate prices."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <StatusPill
@@ -251,9 +257,32 @@ export function MarketsView() {
                     ))}
                   </SelectContent>
                 </Select>
+</div>
+              <div className="grid min-w-[180px] gap-1.5">
+                <label htmlFor="market-price-type" className="font-mono text-[10px] uppercase tracking-wide-mc text-faint">Price type</label>
+                <Select value={priceType} onValueChange={(value) => { if (value === 'default' || value === 'retail' || value === 'unknown') setPriceType(value); }}>
+                  <SelectTrigger id="market-price-type" className="h-9 border-edge bg-panel text-xs text-ink"><SelectValue /></SelectTrigger>
+                  <SelectContent className="border-edge bg-popover text-dim">
+                    <SelectItem value="default" className="text-xs">Most common available</SelectItem>
+                    {coverage?.priceTypes.map((item) => <SelectItem key={item.id} value={item.id} className="text-xs">{item.id === 'unknown' ? 'Unspecified / legacy' : item.id}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid min-w-[190px] gap-1.5">
+                <label htmlFor="market-validation-status" className="font-mono text-[10px] uppercase tracking-wide-mc text-faint">Validation</label>
+                <Select value={validationStatus} onValueChange={(value) => { if (value === 'default' || value === 'structurally_valid' || value === 'legacy_unverified') setValidationStatus(value); }}>
+                  <SelectTrigger id="market-validation-status" className="h-9 border-edge bg-panel text-xs text-ink"><SelectValue /></SelectTrigger>
+                  <SelectContent className="border-edge bg-popover text-dim">
+                    <SelectItem value="default" className="text-xs">Prefer structurally validated</SelectItem>
+                    {coverage?.validationStatuses.map((item) => <SelectItem key={item.id} value={item.id} className="text-xs">{item.id === 'legacy_unverified' ? 'Legacy unverified' : 'Structurally validated'}</SelectItem>)}
+                  </SelectContent>
+                </Select>
               </div>
 
-              <dl className="grid grid-cols-2 gap-x-6 gap-y-1 font-mono text-[10px] text-faint sm:grid-cols-4">
+              <dl className="grid grid-cols-2 gap-x-6 gap-y-1 font-mono text-[10px] text-faint sm:grid-cols-6">
+                <div><dt className="uppercase tracking-wide-mc">Type</dt><dd className="text-dim">{data.selection.priceType ?? '—'}</dd></div>
+                <div><dt className="uppercase tracking-wide-mc">Validation</dt><dd className="text-dim">{data.selection.validationStatus ?? '—'}</dd></div>
+                <div><dt className="uppercase tracking-wide-mc">Admin area</dt><dd className="text-dim">{data.selection.administrativeArea ?? 'Multiple / not reported'}</dd></div>
                 <div><dt className="uppercase tracking-wide-mc">Unit</dt><dd className="text-dim">{unit ?? '—'}</dd></div>
                 <div><dt className="uppercase tracking-wide-mc">Currency</dt><dd className="text-dim">{currency ?? '—'}</dd></div>
                 <div><dt className="uppercase tracking-wide-mc">Window</dt><dd className="text-dim">{data.range.from} → {data.range.to}</dd></div>
@@ -264,7 +293,7 @@ export function MarketsView() {
             <div className="flex items-center gap-2">
               <TrendingUp className="h-4 w-4 text-signal" aria-hidden />
               <h3 className="font-display text-sm font-bold uppercase tracking-wide-mc text-ink">
-                Monthly median · min/max band
+                Monthly median · {data.selection.priceType ?? 'unspecified type'} · min/max band
               </h3>
               {data.coverage.truncated ? (
                 <span className="font-mono text-[10px] text-caution">series truncated at the read cap</span>
@@ -278,7 +307,7 @@ export function MarketsView() {
               <p className="font-mono text-[10px] uppercase tracking-wide-mc text-aqua" role="status">refreshing selection…</p>
             ) : null}
 
-            {!selected.isError ? <MarketPriceChart series={series} unit={unit} currency={currency} /> : null}
+            {!selected.isError ? <MarketPriceChart series={series} unit={unit} currency={currency} priceType={data.selection.priceType} /> : null}
 
             {!selected.isError && series.length > 0 ? (
               <div className="overflow-x-auto">

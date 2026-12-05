@@ -630,6 +630,9 @@ export interface MarketPricesResponse {
     marketId: string | null;
     unit: string | null;
     currency: string | null;
+    priceType: 'retail' | 'unknown' | null;
+    validationStatus: 'structurally_valid' | 'legacy_unverified' | null;
+    administrativeArea: string | null;
   };
   coverage: {
     storedRows: number;
@@ -639,6 +642,8 @@ export interface MarketPricesResponse {
     truncated: boolean;
     commodities: { id: string; name: string; observations: number }[];
     markets: { id: string; name: string; observations: number }[];
+    priceTypes: { id: 'retail' | 'unknown'; observations: number }[];
+    validationStatuses: { id: 'structurally_valid' | 'legacy_unverified'; observations: number }[];
   };
   series: MarketSeriesPoint[];
   provenance: {
@@ -1276,11 +1281,13 @@ export const api = {
   systemSources: (force = false) => request<SourcesLiveResponse>(`/api/v1/system/sources${force ? '?force=1' : ''}`),
   reports: () => request<{ reports: { id: string; title: string; format: string; farmId: string | null; createdAt: string }[]; nextCursor: string | null }>('/api/v1/reports'),
   report: (farmId: string, persist = false) => request<ReportResponse>('/api/v1/reports', { method: 'POST', body: JSON.stringify({ farmId, persist }) }),
-  marketPrices: (params: { commodityId?: string; marketId?: string; unit?: string; from?: string; to?: string } = {}) => {
+  marketPrices: (params: { commodityId?: string; marketId?: string; unit?: string; priceType?: 'retail' | 'unknown'; validationStatus?: 'structurally_valid' | 'legacy_unverified'; from?: string; to?: string } = {}) => {
     const query = new URLSearchParams();
     if (params.commodityId) query.set('commodityId', params.commodityId);
     if (params.marketId) query.set('marketId', params.marketId);
     if (params.unit) query.set('unit', params.unit);
+    if (params.priceType) query.set('priceType', params.priceType);
+    if (params.validationStatus) query.set('validationStatus', params.validationStatus);
     if (params.from) query.set('from', params.from);
     if (params.to) query.set('to', params.to);
     const suffix = query.size > 0 ? `?${query.toString()}` : '';

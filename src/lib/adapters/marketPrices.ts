@@ -64,6 +64,8 @@ export interface WfpPriceRow {
   priceDate: Date;
   category: string | null;
   admin1: string | null;
+  priceType: 'retail' | 'unknown';
+  sourceRecordId: string | null;
 }
 
 export type WfpSkipReason =
@@ -175,7 +177,7 @@ function normalizeHeader(value: string): string {
 
 type HeaderKey =
   | 'date' | 'admin1' | 'market' | 'marketId' | 'commodity' | 'commodityId'
-  | 'unit' | 'currency' | 'price' | 'category' | 'priceType';
+  | 'unit' | 'currency' | 'price' | 'category' | 'priceType' | 'sourceRecordId';
 
 const HEADER_ALIASES: Record<HeaderKey, string[]> = {
   date: ['date', 'price_date', 'pricedate', 'observation_date'],
@@ -189,6 +191,7 @@ const HEADER_ALIASES: Record<HeaderKey, string[]> = {
   price: ['price', 'price_value', 'pricevalue'],
   category: ['category', 'commodity_category'],
   priceType: ['pricetype', 'price_type', 'pricetypename'],
+  sourceRecordId: ['source_record_id', 'record_id', 'observation_id'],
 };
 
 function mapHeaders(header: string[]): Record<HeaderKey, number> {
@@ -293,12 +296,14 @@ export function parseWfpCsv(text: string, options: WfpParseOptions = {}): WfpPar
       continue;
     }
 
+    let priceType: WfpPriceRow['priceType'] = 'unknown';
     if (header.priceType >= 0) {
-      const priceType = normalizeHeader(cell(row, header.priceType));
-      if (priceType && priceType !== 'retail') {
+      const reportedType = normalizeHeader(cell(row, header.priceType));
+      if (reportedType && reportedType !== 'retail') {
         reasons.priceType += 1;
         continue;
       }
+      if (reportedType === 'retail') priceType = 'retail';
     }
 
     const priceDate = parseDate(cell(row, header.date));
@@ -330,14 +335,15 @@ export function parseWfpCsv(text: string, options: WfpParseOptions = {}): WfpPar
 
     const category = clip(cell(row, header.category), 120) || null;
     const admin1 = clip(cell(row, header.admin1), 120) || null;
-    const key = [marketId, commodityId, priceDate.toISOString().slice(0, 10), unit, currency].join('|');
+    const sourceRecordId = clip(cell(row, header.sourceRecordId), 160) || null;
+    const key = [marketId, commodityId, priceDate.toISOString().slice(0, 10), unit, currency, priceType].join('|');
     if (byKey.has(key)) {
       reasons.duplicate += 1;
       continue;
     }
     byKey.set(key, {
       marketId, marketName, commodityId, commodityName, unit, currency,
-      price, priceDate, category, admin1,
+      price, priceDate, category, admin1, priceType, sourceRecordId,
     });
   }
 

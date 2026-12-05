@@ -21,6 +21,8 @@ const querySchema = z.object({
   marketId: z.string().trim().min(1).max(64).optional(),
   unit: z.string().trim().min(1).max(32).optional(),
   currency: z.string().trim().min(1).max(8).optional(),
+  priceType: z.enum(['retail', 'unknown']).optional(),
+  validationStatus: z.enum(['structurally_valid', 'legacy_unverified']).optional(),
   from: isoDateSchema.optional(),
   to: isoDateSchema.optional(),
 }).refine((value) => !value.from || !value.to || value.from <= value.to, {

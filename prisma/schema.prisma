@@ -1028,11 +1028,16 @@ model MarketPrice {
   currency       String
   price          Float
   priceDate      DateTime
-  category       String?
-  retrievedAt    DateTime @default(now())
+  category          String?
+  priceType         String   @default("unknown")
+  administrativeArea String?
+  sourceRecordId    String?
+  validationStatus  String   @default("legacy_unverified")
+  retrievedAt       DateTime @default(now())
 
-  @@unique([sourceProvider, marketId, commodityId, priceDate, unit, currency])
+  @@unique([sourceProvider, marketId, commodityId, priceDate, unit, currency, priceType])
   @@index([countryCode, commodityId, priceDate])
+  @@index([countryCode, commodityId, priceType, validationStatus, priceDate])
 }
 
 model MarketIngestion {
