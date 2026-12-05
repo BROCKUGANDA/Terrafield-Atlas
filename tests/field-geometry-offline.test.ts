@@ -40,6 +40,8 @@ describe('field boundary validation', () => {
     expect(solid.ok && holed.ok).toBe(true);
     if (!solid.ok || !holed.ok) return;
     expect(holed.areaHa).toBeLessThan(solid.areaHa);
+    expect(holed.centroid.lon).toBeGreaterThan(solid.centroid.lon);
+    expect(holed.centroid.lat).toBeGreaterThan(solid.centroid.lat);
   });
 
   test('rejects malformed, crossing, duplicate, overlapping and unsupported geometry', () => {

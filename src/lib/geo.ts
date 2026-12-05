@@ -117,7 +117,7 @@ const MAX_FIELD_POLYGONS = 16;
 const MAX_FIELD_TOTAL_VERTICES = 512;
 
 interface GeoPoint { lat: number; lon: number }
-interface ValidatedRing { points: GeoPoint[]; areaHa: number }
+interface ValidatedRing { points: GeoPoint[]; areaHa: number; centroid: GeoPoint }
 interface ValidatedPolygon { rings: ValidatedRing[]; areaHa: number; centroid: GeoPoint }
 
 /**
@@ -222,7 +222,16 @@ function validatePolygon(raw: unknown, index: number):
   }
   const areaHa = rings.reduce((sum, ring, ringIndex) => sum + (ringIndex === 0 ? ring.areaHa : -ring.areaHa), 0);
   if (areaHa <= 0) return { ok: false, reason: `${label} has no usable area after holes are excluded` };
-  return { ok: true, value: { rings, areaHa, centroid: centroidOf(exterior.points) }, vertices };
+  const centroid = rings.reduce((weighted, ring, ringIndex) => {
+    const signedArea = ringIndex === 0 ? ring.areaHa : -ring.areaHa;
+    return {
+      lat: weighted.lat + ring.centroid.lat * signedArea,
+      lon: weighted.lon + ring.centroid.lon * signedArea,
+    };
+  }, { lat: 0, lon: 0 });
+  centroid.lat /= areaHa;
+  centroid.lon /= areaHa;
+  return { ok: true, value: { rings, areaHa, centroid }, vertices };
 }
 
 function validateRing(raw: unknown, label: string): { ok: true; value: ValidatedRing } | BoundaryRejection {
@@ -256,9 +265,9 @@ function validateRing(raw: unknown, label: string): { ok: true; value: Validated
     return { ok: false, reason: `${label} is not closed; first and last positions must match` };
   }
   if (ringSelfIntersects(points)) return { ok: false, reason: `${label} self-intersects` };
-  const areaHa = polygonAreaHa(points);
-  if (areaHa <= 0) return { ok: false, reason: `${label} has zero area` };
-  return { ok: true, value: { points, areaHa } };
+  const metrics = polygonMetrics(points);
+  if (metrics.areaHa <= 0) return { ok: false, reason: `${label} has zero area` };
+  return { ok: true, value: { points, areaHa: metrics.areaHa, centroid: metrics.centroid } };
 }
 
 function ringSelfIntersects(points: GeoPoint[]): boolean {
@@ -346,21 +355,39 @@ function segmentsIntersect(
   );
 }
 
-/** Planar approximation of polygon area (shoelace, degrees → metres at centroid latitude). */
-function polygonAreaHa(pts: { lat: number; lon: number }[]): number {
-  const c = centroidOf(pts);
+/** Planar approximation of polygon area and centroid in a local WGS84 projection. */
+function polygonMetrics(pts: { lat: number; lon: number }[]): { areaHa: number; centroid: GeoPoint } {
+  const origin = centroidOf(pts);
   const mPerDegLat = (Math.PI / 180) * EARTH_R;
-  const mPerDegLon = (Math.PI / 180) * EARTH_R * Math.cos((c.lat * Math.PI) / 180);
-  let sum = 0;
+  const mPerDegLon = mPerDegLat * Math.cos((origin.lat * Math.PI) / 180);
+  let twiceArea = 0;
+  let centroidLon = 0;
+  let centroidLat = 0;
   const n = pts.length - 1;
   for (let i = 0; i < n; i++) {
-    const x1 = pts[i].lon * mPerDegLon;
-    const y1 = pts[i].lat * mPerDegLat;
-    const x2 = pts[(i + 1) % n].lon * mPerDegLon;
-    const y2 = pts[(i + 1) % n].lat * mPerDegLat;
-    sum += x1 * y2 - x2 * y1;
+    const x1 = (pts[i].lon - origin.lon) * mPerDegLon;
+    const y1 = (pts[i].lat - origin.lat) * mPerDegLat;
+    const x2 = (pts[(i + 1) % n].lon - origin.lon) * mPerDegLon;
+    const y2 = (pts[(i + 1) % n].lat - origin.lat) * mPerDegLat;
+    const cross = x1 * y2 - x2 * y1;
+    twiceArea += cross;
+    centroidLon += (x1 + x2) * cross;
+    centroidLat += (y1 + y2) * cross;
   }
-  return Math.abs(sum / 2) / 10_000;
+  if (Math.abs(twiceArea) < Number.EPSILON || mPerDegLon === 0) {
+    return { areaHa: 0, centroid: origin };
+  }
+  return {
+    areaHa: Math.abs(twiceArea / 2) / 10_000,
+    centroid: {
+      lon: origin.lon + centroidLon / (3 * twiceArea) / mPerDegLon,
+      lat: origin.lat + centroidLat / (3 * twiceArea) / mPerDegLat,
+    },
+  };
+}
+
+function polygonAreaHa(pts: { lat: number; lon: number }[]): number {
+  return polygonMetrics(pts).areaHa;
 }
 
 function centroidOf(pts: { lat: number; lon: number }[]): { lat: number; lon: number } {
