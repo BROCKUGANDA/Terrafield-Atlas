@@ -81,7 +81,9 @@ async function getOrCreateKey(): Promise<CryptoKey | null> {
 }
 
 export async function encryptPayload(payload: OfflineMutationInput['payload'], key: CryptoKey | null): Promise<StoredPayload> {
-  if (!key || !globalThis.crypto?.subtle) return { encryption: 'none', payload };
+  if (!key || !globalThis.crypto?.subtle) {
+    throw new Error('Secure offline storage is unavailable in this browser; connect online or use a secure context.');
+  }
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(payload)));
   return { encryption: 'aes-gcm', iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(ciphertext)) };

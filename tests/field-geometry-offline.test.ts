@@ -84,6 +84,11 @@ describe('offline queue privacy and shell caching', () => {
     expect(await decryptPayload(stored, key)).toEqual(payload);
   });
 
+  test('refuses plaintext queue writes when WebCrypto is unavailable', async () => {
+    const payload = { farmId: 'farm-1', type: 'observation', occurredAt: '2026-11-28T10:00:00.000Z', notes: 'private scouting note' };
+    await expect(encryptPayload(payload, null)).rejects.toThrow('Secure offline storage is unavailable');
+  });
+
   test('service worker excludes private API and RSC responses from caching', () => {
     const source = readFileSync(resolve(process.cwd(), 'public/sw.js'), 'utf8');
     expect(source).toContain("pathname.startsWith('/api/')");

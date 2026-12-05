@@ -1,11 +1,22 @@
-import { afterEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { db } from '@/lib/db';
+import { redisRuntime } from '@/lib/redis';
 import { sourceSigns } from '@/lib/source-health';
 import { createFetchMock } from './fetch-mock';
 
 const originalFetch = globalThis.fetch;
 const host = globalThis as typeof globalThis & { __terraSourceProbeMem?: Map<string, unknown> };
-afterEach(() => { globalThis.fetch = originalFetch; host.__terraSourceProbeMem?.clear(); });
+async function clearProbeState() {
+  host.__terraSourceProbeMem?.clear();
+  try {
+    await redisRuntime().deletePrefix('source-probe:');
+    await redisRuntime().deletePrefix('source-signs:');
+  } catch {
+    // Redis not configured in local unit runs; in-memory fallback is cleared above.
+  }
+}
+beforeEach(clearProbeState);
+afterEach(async () => { globalThis.fetch = originalFetch; await clearProbeState(); });
 
 test('only a sparse FIRMS 404 proves host reachability; other HTTP errors stay degraded (status 404)', async () => {
   const write = spyOn(db.dataSource, 'updateMany').mockResolvedValue({ count: 0 });

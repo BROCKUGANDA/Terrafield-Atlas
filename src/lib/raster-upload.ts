@@ -128,17 +128,21 @@ export async function readRasterUpload(
   let parts = 0;
   for (;;) {
     if (++parts > MAX_PARTS) invalid('multipart body contains too many parts');
-    let headerEnd = body.indexOf(0x0d, position);
+    let headerEnd = position;
     let headerBytes = 0;
-    while (headerEnd !== -1 && !(body[headerEnd] === 0x0d && body[headerEnd + 1] === 0x0a && body[headerEnd + 2] === 0x0d && body[headerEnd + 3] === 0x0a)) {
-      headerBytes += headerEnd + 2 - position;
+    for (;;) {
+      const lineEnd = body.indexOf(0x0d, headerEnd);
+      if (lineEnd === -1 || lineEnd + 3 > body.length) invalid('multipart part headers are incomplete or too large');
+      if (body[lineEnd + 1] !== 0x0a) invalid('multipart part headers are malformed');
+      if (body[lineEnd + 2] === 0x0d && body[lineEnd + 3] === 0x0a) {
+        headerEnd = lineEnd;
+        break;
+      }
+      headerBytes += lineEnd + 2 - headerEnd;
       if (headerBytes > MAX_PART_HEADER_BYTES) invalid('multipart part headers are too large');
-      const next = body.indexOf(0x0d, headerEnd + 2);
-      if (next === headerEnd) break;
-      position = next;
-      headerEnd = next;
+      headerEnd = lineEnd + 2;
     }
-    if (headerEnd === -1 || headerBytes > MAX_PART_HEADER_BYTES) invalid('multipart part headers are incomplete or too large');
+    if (headerBytes > MAX_PART_HEADER_BYTES) invalid('multipart part headers are too large');
     const headers = new TextDecoder('utf-8', { fatal: true }).decode(body.subarray(position, headerEnd));
     position = headerEnd + 4;
     const part = disposition(headers);
