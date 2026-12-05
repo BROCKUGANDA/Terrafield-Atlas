@@ -21,20 +21,31 @@ jobs:
     runs-on: [self-hosted, linux, x64, terrafield-vps]
     timeout-minutes: 60
     env:
-      APP_DIR: /opt/terrafield-atlas
+      PROD_HOST: 135.181.83.101
+      PROD_USER: root
+      PROD_APP_DIR: /opt/terrafield-atlas
+      DEPLOY_KEY: /mnt/terrafield/.ssh-deploy/id_ed25519
     steps:
       - uses: actions/checkout@v4
-      - name: Sync source to production directory
+      - name: Build production image on runner
         run: |
-          rsync -az --delete \
+          SHORT="$(echo '${{ github.sha }}' | cut -c1-12)"
+          echo "SHORT=$SHORT" >> "$GITHUB_ENV"
+          docker build -t "terrafield-atlas:$SHORT" .
+          docker save "terrafield-atlas:$SHORT" -o "/tmp/terrafield-$SHORT.tar"
+      - name: Sync source to production host
+        run: |
+          SSH="ssh -i $DEPLOY_KEY -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+          rsync -az --delete -e "$SSH" \
             --exclude='.git' --exclude='node_modules' --exclude='.next' \
             --exclude='.env*' --exclude='db/*.db' --exclude='*.log' \
             --exclude='download' --exclude='test-results' --exclude='tool-results' \
             --exclude='backups' \
-            ./ "$APP_DIR"/
-      - name: Build image and release on this host
+            ./ "$PROD_USER@$PROD_HOST:$PROD_APP_DIR/"
+          scp -i "$DEPLOY_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+            "/tmp/terrafield-$SHORT.tar" "$PROD_USER@$PROD_HOST:/tmp/terrafield-$SHORT.tar"
+      - name: Load image and release on production host
         run: |
-          cd "$APP_DIR"
-          SHORT="$(echo '${{ github.sha }}' | cut -c1-12)"
-          docker build -t "terrafield-atlas:$SHORT" .
-          ./deploy/scripts/release-vps.sh "$SHORT"
+          ssh -i "$DEPLOY_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+            "$PROD_USER@$PROD_HOST" \
+            "cd $PROD_APP_DIR && docker load -i /tmp/terrafield-$SHORT.tar && ./deploy/scripts/release-vps.sh $SHORT"
