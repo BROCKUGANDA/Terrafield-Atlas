@@ -27,19 +27,27 @@ afterAll(async () => {
 });
 
 test('market ingestion persists type, area, source identity and filters incomparable series', async () => {
+  let packageCalls = 0;
+  let csvCalls = 0;
   globalThis.fetch = createFetchMock(async (input) => {
-    const url = String(input);
+    const url = input instanceof Request ? input.url : String(input);
     if (url.includes('/api/3/action/package_show')) {
+      packageCalls++;
       return Response.json({ success: true, result: {
         title: 'Uganda food prices',
         resources: [{ id: 'resource-csv', name: 'market-prices.csv', format: 'CSV', url: csvUrl, last_modified: '2026-11-20T00:00:00Z' }],
       } });
     }
-    if (url === csvUrl) return new Response(csv, { status: 200, headers: { 'content-type': 'text/csv' } });
-    return new Response('unexpected URL', { status: 404 });
+    if (url.includes('test-market-prices.csv')) {
+      csvCalls++;
+      return new Response(csv, { status: 200, headers: { 'content-type': 'text/csv' } });
+    }
+    throw new Error(`unexpected market test URL: ${url}`);
   });
 
   const ingested = await ingestMarketPrices();
+  expect(packageCalls).toBe(1);
+  expect(csvCalls).toBe(1);
   expect(ingested.counts.inserted).toBe(2);
   const rows = await db.marketPrice.findMany({ orderBy: { priceType: 'asc' } });
   expect(rows).toHaveLength(2);
@@ -67,5 +75,7 @@ test('market ingestion persists type, area, source identity and filters incompar
   expect((await routeResponse.json()).selection.priceType).toBe('retail');
 
   await ingestMarketPrices();
+  expect(packageCalls).toBe(2);
+  expect(csvCalls).toBe(2);
   expect(await db.marketPrice.count()).toBe(2);
 });
