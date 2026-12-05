@@ -108,6 +108,11 @@ export const powerAdapter: DataProviderAdapter<PowerRequestInput, PowerDailyReco
       records: normalized.records,
       retrievedAt: result.meta.retrievedAt,
       source: ATTRIBUTION,
+      metadata: {
+        apiVersion: result.meta.apiVersion,
+        sources: result.meta.sources,
+        timeStandard: result.meta.timeStandard,
+      },
     };
   },
   normalize(response: unknown) {

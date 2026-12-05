@@ -82,7 +82,7 @@ if (process.env.PRIVATE_PROVIDER_WORKER !== '1') {
     expect(await db.apiRequestLog.count()).toBe(1);
     const stored = await db.environmentalObservation.findMany({ orderBy: { value: 'asc' } });
     expect(stored.map(r => r.value)).toEqual([10, 11, 20, 21, 30, 31]);
-    expect(new Set(stored.map(r => r.namespace)).size).toBe(3);
+    expect(stored.map(r => r.datasetVersion)).toEqual(Array(6).fill('POWER test (test-provider)'));
     const repeatResponse = await ingest.POST(request('observations/ingest', 'POST', cookieA, body(farmA.id)), ctx());
     expect(repeatResponse.status).toBe(202);
     expect(await executeJob((await repeatResponse.json()).jobId, { skipConcurrency: true })).toMatchObject({ status: 'succeeded' });

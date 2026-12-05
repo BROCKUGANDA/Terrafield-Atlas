@@ -1,5 +1,5 @@
 import { db } from '@/lib/db';
-import { fetchPowerDaily } from '@/lib/adapters/power';
+import { powerAdapter } from '@/lib/providers/power-adapter';
 import { createManyIdempotent } from '@/lib/db-write';
 import type { VariableKey } from '@/lib/types';
 import { AccountAccessError } from '@/lib/account-access';
@@ -88,10 +88,16 @@ export async function ingestPowerForLocation(
       // Cooperative checkpoint: never start a new provider request after the
       // job was cancelled or its overall deadline passed.
       await options.checkpoint?.();
-      const fetchChunk = () => fetchPowerDaily({
-        lat, lon, start: chunk.start, end: chunk.end, variables, correlationId, signal: options.signal,
-      });
+      const fetchChunk = () => powerAdapter.fetch(
+        { lat, lon, start: chunk.start, end: chunk.end, variables, correlationId, signal: options.signal },
+        { correlationId, signal: options.signal, organizationId },
+      );
       const res = await (ownerId || organizationId ? withPrivateProvider(fetchChunk, organizationId) : fetchChunk());
+      const apiVersion = res.metadata?.apiVersion;
+      const sources = res.metadata?.sources;
+      if (apiVersion === undefined || sources === undefined) {
+        throw new Error('POWER provider contract response is missing API version or source metadata');
+      }
       const rows: {
         ownerId: string | null;
         organizationId: string | null;
@@ -106,28 +112,26 @@ export async function ingestPowerForLocation(
         sourceProvider: string;
         datasetVersion: string;
       }[] = [];
-      for (const s of res.series) {
-        for (const p of s.points) {
-          if (p.value === null) {
-            missingPoints++;
-            continue;
-          }
-          validPoints++;
-          rows.push({
-            ownerId,
-            organizationId,
-            namespace,
-            farmId: farmId ?? null,
-            lat,
-            lon,
-            variable: s.variable,
-            obsDate: new Date(`${p.date}T12:00:00Z`),
-            value: p.value,
-            unit: s.unit,
-            sourceProvider: 'NASA_POWER',
-            datasetVersion: `POWER ${res.meta.apiVersion} (${res.meta.sources})`,
-          });
+      for (const point of res.records) {
+        if (point.value === null) {
+          missingPoints++;
+          continue;
         }
+        validPoints++;
+        rows.push({
+          ownerId,
+          organizationId,
+          namespace,
+          farmId: farmId ?? null,
+          lat,
+          lon,
+          variable: point.variable,
+          obsDate: new Date(`${point.date}T12:00:00Z`),
+          value: point.value,
+          unit: point.unit,
+          sourceProvider: 'NASA_POWER',
+          datasetVersion: `POWER ${apiVersion} (${sources})`,
+        });
       }
       // PostgreSQL natural-key upsert: (namespace, lat, lon, variable, date)
       // is enforced by a unique index, so a concurrent ingest of the same

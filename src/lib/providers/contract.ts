@@ -54,6 +54,7 @@ export interface ProviderFetchResult<TRecord> {
   records: TRecord[];
   retrievedAt: string;
   source: ProviderAttribution;
+  metadata?: Readonly<Record<string, string>>;
 }
 
 export interface NormalizationResult<TRecord> {

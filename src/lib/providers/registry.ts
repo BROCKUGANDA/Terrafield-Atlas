@@ -38,7 +38,7 @@ export async function listDatasetCatalog(): Promise<DatasetCatalogEntry[]> {
     const caps = await adapter.getCapabilities();
     entries.push({
       datasetId: caps.providerId,
-      provider: caps.attribution,
+      provider: adapter.getAttribution().provider,
       product: caps.product,
       description: caps.description,
       license: caps.license,

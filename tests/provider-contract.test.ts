@@ -64,6 +64,8 @@ describe("provider registry and dataset catalog", () => {
     const catalog = await listDatasetCatalog();
     const power = catalog.find((e) => e.datasetId === "nasa-power");
     expect(power).toBeTruthy();
+    expect(power?.provider).toBe("NASA POWER");
+    expect(power?.attribution).toBe("NASA POWER, NASA LaRC");
     expect(power?.license).toContain("NASA");
     expect(power?.authentication).toBe("none");
     expect(power?.limitations.length).toBeGreaterThanOrEqual(3);
