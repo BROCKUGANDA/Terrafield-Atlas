@@ -21,7 +21,7 @@ export function SourcesView() {
   const location = useSession((state) => state.location);
   const { toast } = useToast();
   const sources = useQuery({ queryKey: ['sources'], queryFn: api.sources, retry: 1 });
-  const [form, setForm] = useState({ from: '', to: '', collections: '', geometry: '', limit: 20, checkAssets: false });
+  const [form, setForm] = useState({ from: '', to: '', collections: '', geometry: '', limit: 20, checkAssets: false, year: 2024 });
   const [result, setResult] = useState<StacSearchResponse | null>(null);
   const [rasterFile, setRasterFile] = useState<File | null>(null);
   const [datasetVariable, setDatasetVariable] = useState('');
@@ -77,6 +77,7 @@ export function SourcesView() {
           <Label className="grid gap-1 text-[11px] text-dim">To<Input type="date" value={form.to} onChange={(event) => setForm({ ...form, to: event.target.value })} className="border-edge bg-panel text-ink" /></Label>
           <Label className="grid gap-1 text-[11px] text-dim">Collections (comma-separated)<Input value={form.collections} onChange={(event) => setForm({ ...form, collections: event.target.value })} placeholder="collection-id" className="border-edge bg-panel text-ink" /></Label>
           <Label className="grid gap-1 text-[11px] text-dim">Limit<Input type="number" min={1} max={50} value={form.limit} onChange={(event) => setForm({ ...form, limit: Number(event.target.value) })} className="border-edge bg-panel text-ink" /></Label>
+          <Label className="grid gap-1 text-[11px] text-dim">Year<Input type="number" min={1900} max={2100} value={form.year || 2024} onChange={(event) => setForm({ ...form, year: Number(event.target.value) })} className="border-edge bg-panel text-ink" /></Label>
         </div>
         <Label className="grid gap-1 text-[11px] text-dim">GeoJSON Polygon / MultiPolygon (optional)<Textarea value={form.geometry} onChange={(event) => setForm({ ...form, geometry: event.target.value })} rows={3} placeholder='{"type":"Polygon","coordinates":[...]}' className="border-edge bg-panel font-mono text-[11px] text-ink" /></Label>
         <div className="flex flex-wrap items-center gap-3"><Button onClick={useCurrentArea} variant="outline" className="h-8 font-mono text-[10px] uppercase tracking-wide-mc">Use current map area</Button><label className="flex items-center gap-2 text-[11px] text-dim"><input type="checkbox" checked={form.checkAssets} onChange={(event) => setForm({ ...form, checkAssets: event.target.checked })} />Probe up to five assets</label><Button onClick={() => search.mutate()} disabled={search.isPending} className="ml-auto h-9 font-mono text-xs uppercase tracking-wide-mc"><Search className="h-3.5 w-3.5" />{search.isPending ? 'Searching STAC…' : 'Discover items'}</Button></div>
