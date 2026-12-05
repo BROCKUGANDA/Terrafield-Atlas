@@ -22,6 +22,7 @@ test("quality gates expose explicit lint, typecheck, unit, and integration comma
   expect(packageJson.scripts.test).toBe("bun test tests/");
   expect(packageJson.scripts["test:integration"]).toBe("bun scripts/run-integration-tests.ts");
   expect(packageJson.scripts["test:integration"]).not.toContain("file:");
+  expect(packageJson.scripts["test:edge-register"]).toBe("bun scripts/check-edge-case-register.ts");
   expect(packageJson.scripts["test:postgres:schema"]).toBe("bun test ./tests/postgres-schema.integration.ts");
   expect(packageJson.scripts.build).toContain("next build");
 });

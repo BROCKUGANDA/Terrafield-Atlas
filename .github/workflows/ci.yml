@@ -61,6 +61,8 @@ jobs:
         run: bun run lint
       - name: Typecheck
         run: bun run typecheck
+      - name: Validate edge-case register
+        run: bun run test:edge-register
       - name: Unit tests
         run: bun run test
       - name: Integration tests
