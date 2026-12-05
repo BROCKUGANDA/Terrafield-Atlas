@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import type { Prisma } from '@prisma/client';
-import { createEmptyPostgresTestDatabase, deployMigrations, prepareMigrationSqlWithoutPostgis } from './postgres-test-database';
+import { createEmptyPostgresTestDatabase, deployMigrations, enableTenantRlsTest, prepareMigrationSqlWithoutPostgis } from './postgres-test-database';
 
 if (process.env.RLS_TEST_WORKER !== '1') {
   test('PostgreSQL RLS tenant isolation (isolated process)', () => {
@@ -43,6 +43,8 @@ if (process.env.RLS_TEST_WORKER !== '1') {
   process.env.DATABASE_URL = database.url;
   const setup = deployMigrations(database.url);
   if (setup.status !== 0) throw new Error(`${setup.stdout}\n${setup.stderr}`);
+  process.env.TENANT_RLS_TEST = '1';
+  await enableTenantRlsTest(database.url);
   const { rawDb } = await import('@/lib/db');
 
   const suffix = crypto.randomUUID().slice(0, 8);
