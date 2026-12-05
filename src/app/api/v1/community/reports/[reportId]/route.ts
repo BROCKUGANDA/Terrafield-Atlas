@@ -20,5 +20,5 @@ export const GET = apiHandler<Ctx>(async (req, { correlationId, params }) => {
     return jsonResponse({ report: publicReportDto(report) }, { correlationId, headers: { 'Cache-Control': 'no-store' } });
   }
   const history = await db.auditEvent.findMany({ where: { targetId: report.id, organizationId: context.organizationId }, orderBy: { createdAt: 'desc' }, take: 100 });
-  return jsonResponse({ report, history }, { correlationId, headers: { 'Cache-Control': 'no-store' } });
+  return jsonResponse({ report, history, canWithdrawPublicConsent: report.ownerId === context.userId }, { correlationId, headers: { 'Cache-Control': 'no-store' } });
 });

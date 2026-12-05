@@ -1167,6 +1167,7 @@ model CommunityReport {
   observedAt           DateTime
   visibility           String             @default("private") // public | private
   consentAt            DateTime
+  publicConsentWithdrawnAt DateTime?
   status               String             @default("DRAFT") // DRAFT | SUBMITTED | PROCESSING | NEEDS_CLARIFICATION | UNDER_REVIEW | VERIFIED | PARTIALLY_VERIFIED | REJECTED | DUPLICATE | ARCHIVED
   reviewerId           String?
   reviewer             AccountUser?       @relation("CommunityReportReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)

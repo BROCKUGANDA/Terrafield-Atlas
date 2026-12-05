@@ -31,6 +31,7 @@ if (process.env.TERRAFIELD_COMMUNITY_RESPONSE_WORKER !== '1') {
   const { redisRuntime } = await import('@/lib/redis');
   const reports = await import('@/app/api/v1/community/reports/route');
   const reportDetail = await import('@/app/api/v1/community/reports/[reportId]/route');
+  const withdrawConsent = await import('@/app/api/v1/community/reports/[reportId]/consent/withdraw/route');
 
   const reportSubmit = await import('@/app/api/v1/community/reports/[reportId]/submit/route');
   const reportReview = await import('@/app/api/v1/community/reports/[reportId]/review/route');
@@ -112,6 +113,18 @@ if (process.env.TERRAFIELD_COMMUNITY_RESPONSE_WORKER !== '1') {
     const publicExact = await reportDetail.GET(request(`community/reports/${exactId}`), ctx({ reportId: exactId }));
     expect(publicExact.status).toBe(200);
     expect(await publicExact.json()).toMatchObject({ report: { latitude: -0.281, longitude: 36.071, locationRedacted: false } });
+    const foreignWithdraw = await withdrawConsent.POST(request(`community/reports/${exactId}/consent/withdraw`, 'POST', cookieOther, { expectedVersion: 2 }, { key: key(), org: orgB }), ctx({ reportId: exactId }));
+    expect(foreignWithdraw.status).toBe(404);
+    const withdrawalKey = key();
+    const withdrawal = await withdrawConsent.POST(request(`community/reports/${exactId}/consent/withdraw`, 'POST', cookieOwner, { expectedVersion: 2 }, { key: withdrawalKey, org: orgA }), ctx({ reportId: exactId }));
+    expect(withdrawal.status, await withdrawal.clone().text()).toBe(200);
+    expect(await withdrawal.json()).toMatchObject({ publicExposureRemoved: true, report: { visibility: 'private', version: 3, publicConsentWithdrawnAt: expect.any(String) } });
+    const replay = await withdrawConsent.POST(request(`community/reports/${exactId}/consent/withdraw`, 'POST', cookieOwner, { expectedVersion: 2 }, { key: withdrawalKey, org: orgA }), ctx({ reportId: exactId }));
+    expect(replay.status).toBe(200);
+    expect((await replay.json()).report.version).toBe(3);
+    expect((await reportDetail.GET(request(`community/reports/${exactId}`), ctx({ reportId: exactId }))).status).toBe(404);
+    const ownerAfterWithdrawal = await reportDetail.GET(request(`community/reports/${exactId}`, 'GET', cookieOwner, undefined, { org: orgA }), ctx({ reportId: exactId }));
+    expect(await ownerAfterWithdrawal.json()).toMatchObject({ report: { visibility: 'private', publicConsentWithdrawnAt: expect.any(String) } });
 
     const approximate = await reports.POST(request('community/reports', 'POST', cookieOwner, { ...reportBody, locationPrecision: 'approximate', visibility: 'public', publicConsent: true }, { key: key(), org: orgA }), ctx());
     const approximateId = (await approximate.json()).report.id;

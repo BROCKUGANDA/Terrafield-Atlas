@@ -48,6 +48,7 @@ export const reportReviewSchema = z.object({
   status: z.enum(['PROCESSING', 'NEEDS_CLARIFICATION', 'UNDER_REVIEW', 'VERIFIED', 'PARTIALLY_VERIFIED', 'REJECTED']),
   rationale: rationaleSchema,
 }).strict();
+export const consentWithdrawSchema = z.object({ expectedVersion: expectedVersionSchema }).strict();
 
 export const duplicateSchema = z.object({
   expectedVersion: expectedVersionSchema,
@@ -144,7 +145,7 @@ export function nextIncidentStatus(current: string, action: 'assign' | 'monitor'
 
 export function reportScope(context: TenantScope, includePublic: boolean) {
   if (!includePublic) return tenantWhere(context);
-  const publicWhere: Prisma.CommunityReportWhereInput = { visibility: 'public', status: { in: [...PUBLIC_REPORT_STATUSES] } };
+  const publicWhere: Prisma.CommunityReportWhereInput = { visibility: 'public', publicConsentWithdrawnAt: null, status: { in: [...PUBLIC_REPORT_STATUSES] } };
   return context.userId ? { OR: [tenantWhere(context), publicWhere] } : publicWhere;
 }
 
@@ -188,9 +189,10 @@ export function nextInterventionStatus(current: string, action: string): string 
 
 export function publicReportDto(row: {
   id: string; category: string; description: string; latitude: number; longitude: number;
-  locationPrecision: string; observedAt: Date; visibility: string; consentAt: Date | null; status: string; createdAt: Date;
+  locationPrecision: string; observedAt: Date; visibility: string; consentAt: Date | null;
+  publicConsentWithdrawnAt?: Date | null; status: string; createdAt: Date;
 }) {
-  const exposeExact = row.visibility === 'public' && row.consentAt !== null && row.locationPrecision === 'exact';
+  const exposeExact = row.visibility === 'public' && row.consentAt !== null && !row.publicConsentWithdrawnAt && row.locationPrecision === 'exact';
   return {
     id: row.id, category: row.category, description: row.description,
     latitude: exposeExact ? row.latitude : null,
@@ -200,6 +202,6 @@ export function publicReportDto(row: {
   };
 }
 
-export function isPubliclyVisible(row: { visibility: string; consentAt: Date | null; status: string }): boolean {
-  return row.visibility === 'public' && row.consentAt !== null && (PUBLIC_REPORT_STATUSES as readonly string[]).includes(row.status);
+export function isPubliclyVisible(row: { visibility: string; consentAt: Date | null; publicConsentWithdrawnAt?: Date | null; status: string }): boolean {
+  return row.visibility === 'public' && row.consentAt !== null && !row.publicConsentWithdrawnAt && (PUBLIC_REPORT_STATUSES as readonly string[]).includes(row.status);
 }
