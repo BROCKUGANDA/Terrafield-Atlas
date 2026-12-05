@@ -30,6 +30,8 @@ import { useCapabilities } from '@/components/system/capability-gate';
 import { canAccessView, type ViewCapabilities } from '@/lib/view-access';
 import { cn } from '@/lib/utils';
 
+import { AtlasThemeSwitcher } from '@/components/atlas/theme-switcher';
+import { useThemeStore } from '@/components/state/ui-store';
 export const NAV: { key: ViewKey; label: string; short: string; icon: React.ComponentType<{ className?: string }>; group: 'mission' | 'intelligence' | 'planning' | 'resilience' | 'operations' | 'enterprise' | 'trust' }[] = [
   { key: 'landing', label: 'Mission Overview', short: 'Overview', icon: Home, group: 'mission' },
   { key: 'dashboard', label: 'Earth Intelligence', short: 'Earth', icon: LayoutDashboard, group: 'intelligence' },
@@ -152,6 +154,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // to pushed watchlist digests for as long as the shell lives (reconnects
   // handled by the browser; nothing here re-renders the shell).
   useDigestStream();
+  const theme = useThemeStore((s) => s.theme);
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'mission') { delete root.dataset.theme; } else { root.dataset.theme = theme; }
+  }, [theme]);
 
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, refetchInterval: 120_000, retry: 1 });
   const farms = useQuery({ queryKey: ['farms'], queryFn: api.farms, retry: 1 });
@@ -287,6 +294,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="console-command-actions ml-auto flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto sm:gap-3">
                 {verifiedAccount && <OrganizationSwitcher />}
                 <AccountControls />
+                <AtlasThemeSwitcher />
                 <LocaleSwitcher />
                 <span data-tour="hdr-clock" className="flex items-center">
                   <MissionClock />

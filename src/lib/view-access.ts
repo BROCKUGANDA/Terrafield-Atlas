@@ -27,6 +27,8 @@ const VIEW_PERMISSIONS: Partial<Record<ViewKey, readonly string[]>> = {
   offline: ['sync.write'],
   impact: ['impact.read'],
   hazards: ['hazard.review'],
+  farm: ['farm.read'],
+  rotation: ['farm.read'],
 };
 
 export function isPublicView(view: ViewKey): boolean {

@@ -58,7 +58,7 @@ describe('domain navigation registry', () => {
     for (const key of ['landing', 'dashboard', 'explorer', 'sources', 'analysis', 'fire', 'markets', 'provenance', 'reports', 'settings'] as ViewKey[]) {
       expect(publicKeys).toContain(key);
     }
-    const verifiedKeys = visibleKeys(capabilities(true));
+    const verifiedKeys = visibleKeys(capabilities(true, ['farm.read']));
     for (const key of ['farm', 'rotation', 'organizations', 'billing', 'intelligence'] as ViewKey[]) {
       expect(verifiedKeys).toContain(key);
     }
@@ -69,7 +69,7 @@ describe('domain navigation registry', () => {
     for (const key of PUBLIC_DOMAIN_VIEWS) expect(unauthorized).toContain(key);
     for (const key of Object.keys(PRIVATE_VIEW_PERMISSIONS) as ViewKey[]) expect(unauthorized).not.toContain(key);
 
-    const authorized = getVisibleNavigationCommands(capabilities(true, Object.values(PRIVATE_VIEW_PERMISSIONS)));
+    const authorized = getVisibleNavigationCommands(capabilities(true, [...Object.values(PRIVATE_VIEW_PERMISSIONS), 'farm.read']));
     const keys = authorized.map((item) => item.key);
     for (const key of NEW_VIEWS) expect(keys).toContain(key);
     expect(new Set(keys).size).toBe(keys.length);
