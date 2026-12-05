@@ -121,6 +121,7 @@
   },
   "overrides": {
     "deepmerge-ts": "8.0.0",
+    "lodash": "4.17.21",
     "prismjs": "1.30.0",
     "tmp": "0.2.7",
     "effect": "3.22.1"
