@@ -50,6 +50,7 @@ if (process.env.RASTER_UPLOAD_WORKER !== '1') {
   };
   const statistics = {
     totalPixels: 4,
+    validPixels: 3,
     validFraction: 0.75,
     minimum: 1,
     maximum: 3,

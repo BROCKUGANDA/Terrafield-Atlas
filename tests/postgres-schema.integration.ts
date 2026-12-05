@@ -54,6 +54,11 @@ test('an empty PostgreSQL database migrates idempotently with PostGIS and the pr
       '20261129040000_outbox_domain_aggregates',
       '20261129050000_organization_bootstrap_timezone',
       '20261129060000_raster_personal_uniqueness',
+      '20261205150000_rls_org_bootstrap',
+      '20261205151000_rls_schema_aware_functions',
+      '20261205152000_market_price_semantics',
+      '20261205153000_community_consent_withdrawal',
+      '20261205154000_rls_org_bootstrap_restore',
     ]);
     expect(migrations.every((row) => row.finished_at instanceof Date)).toBe(true);
 
