@@ -21,6 +21,7 @@ jobs:
     services:
       postgres:
         image: postgis/postgis:16-3.4
+        ports: ["55434:5432"]
         env:
           POSTGRES_DB: terrafield_test
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -31,16 +32,17 @@ jobs:
           --health-retries 20
       redis:
         image: redis:7-alpine
+        ports: ["56380:6379"]
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
     env:
-      DATABASE_URL: postgresql://postgres@postgres:5432/terrafield_test
-      TEST_DATABASE_URL: postgresql://postgres@postgres:5432/terrafield_test
-      REDIS_URL: redis://redis:6379/15
-      TEST_REDIS_URL: redis://redis:6379/15
+      DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test
+      TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test
+      REDIS_URL: redis://127.0.0.1:56380/15
+      TEST_REDIS_URL: redis://127.0.0.1:56380/15
       REDIS_KEY_PREFIX: "terrafield:ci:"
     steps:
       - uses: actions/checkout@v4
