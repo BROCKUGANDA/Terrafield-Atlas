@@ -43,6 +43,7 @@ jobs:
       TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test
       REDIS_URL: redis://127.0.0.1:56380/15
       TEST_REDIS_URL: redis://127.0.0.1:56380/15
+      TENANT_DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test?options=-c%20role%3Dterrafield_app
       REDIS_KEY_PREFIX: "terrafield:ci:"
     steps:
       - uses: actions/checkout@v4

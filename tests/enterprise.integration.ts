@@ -142,15 +142,34 @@ if (process.env.ENTERPRISE_TEST_WORKER !== '1') {
   test('derived raster asset records retain tenant, lineage, and artifact reference', async () => {
     const { persistRasterAsset } = await import('@/lib/raster-assets');
     const context = { userId: users[0].id, organizationId: null, organizationName: null, role: 'personal' as const, permissions: [], isPlatformAdmin: false };
+    const rasterMetadata = {
+      width: 8, height: 8, crs: 'EPSG:4326',
+      transform: [36, 0.025, 0, 0, -0.025, 1],
+      bounds: [36, 0.8, 36.2, 1],
+      nodata: -9999, resolution: [0.025, 0.025],
+    };
     const result = {
       artifactRef: 'raster:test-asset-ref',
       artifactBytes: 128,
-      metadata: { dataset: { inputFormat: 'netcdf' } },
-      statistics: { validPixels: 63 },
-      lineage: { inputSha256: 'test-source-hash', steps: [] },
+      artifactScan: { status: 'clean', scanner: 'test-scanner', scannedAt: '2026-11-28T00:00:00.000Z' },
+      metadata: {
+        source: rasterMetadata, output: rasterMetadata,
+        dataset: { inputFormat: 'netcdf', variable: 'temperature', dimensions: ['lat', 'lon'], sourceAttributes: {} },
+      },
+      statistics: {
+        validPixels: 63, totalPixels: 64, validFraction: 0.984375,
+        minimum: 1, maximum: 3, mean: 2, standardDeviation: 1,
+        percentiles: { '5': 1, '25': 1, '50': 2, '75': 3, '95': 3 },
+      },
+      lineage: {
+        inputSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        inputBytes: 128, band: 1, steps: [],
+        processorVersion: 'terrafield-test', processedAt: '2026-11-28T00:00:00.000Z',
+      },
+      limitations: [],
     };
     const asset = await persistRasterAsset({ context, filename: 'sample.nc', result });
-    expect(asset.artifactRef).toBe('raster:test-asset-ref');
+    expect(asset.artifactRef).toMatch(/^raster:[a-f0-9]{24}:test-asset-ref$/);
     const stored = await db.rasterAsset.findUniqueOrThrow({ where: { id: asset.assetId } });
     expect(stored.ownerId).toBe(users[0].id);
     expect(stored.format).toBe('netcdf');

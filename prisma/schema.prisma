@@ -800,6 +800,7 @@ model ReportRecord {
   owner          AccountUser?  @relation(fields: [ownerId], references: [id], onDelete: SetNull)
   farmId         String?
   farm           Farm?         @relation(fields: [farmId], references: [id], onDelete: SetNull)
+  title          String
   format         String // pdf | csv | json
   contentJson    String
   provenanceJson String

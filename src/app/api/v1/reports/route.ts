@@ -228,6 +228,7 @@ export const POST = apiHandler(async (req, { correlationId }) => {
           organizationId: context.organizationId ?? farm.organizationId,
           ownerId: context.userId,
           farmId: farm.id,
+          title: `${farm.name} — evidence assessment`,
           format: 'json',
           contentJson: JSON.stringify(report),
           provenanceJson: JSON.stringify({ datasetVersions: report.environmentalRecord.datasetVersions, generatedAt: report.generatedAt, correlationId, methodology: report.methodology }),
