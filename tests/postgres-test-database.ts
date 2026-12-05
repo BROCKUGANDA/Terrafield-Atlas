@@ -204,11 +204,12 @@ export async function enableTenantRlsTest(databaseUrl: string): Promise<void> {
         EXECUTE format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %I TO terrafield_app', s);
       END $$;`);
   } catch (err) {
-    // Local/partial Postgres setups may lack the terrafield_app role; keep the
-    // schema-correct tenant URL (tenant-db resolves schema from DATABASE_URL
-    // too) but do not fail the whole suite when RLS was not explicitly opted in.
-    if (wantsRls) throw err;
-    process.env.TENANT_DATABASE_URL = '';
+    // Only swallow when RLS was not explicitly requested AND there is no
+    // ambient tenant URL (local partial Postgres without terrafield_app role).
+    // If TENANT_DATABASE_URL was already configured (CI integration steps) or
+    // TENANT_RLS_TEST=1, a grant failure means isolation is broken and must
+    // not silently degrade to owner-bypass mode.
+    if (wantsRls || tenantUrlConfigured) throw err;
   } finally {
     await client.$disconnect();
   }
