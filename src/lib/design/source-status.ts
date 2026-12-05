@@ -66,3 +66,21 @@ export function mapLegacyLiveState(legacy: string): SourceStatusState {
       return "DEGRADED";
   }
 }
+
+export interface SourceProbeOutcome {
+  legacyState: string;
+  httpStatus?: number | null;
+  credentialsConfigured?: boolean;
+}
+
+/**
+ * Classify a probe outcome into a canonical state. Credential absence and
+ * auth/rate-limit HTTP statuses take precedence over the legacy live state,
+ * so "reachable host, rejected credentials" never reads as AVAILABLE.
+ */
+export function canonicalSourceState(outcome: SourceProbeOutcome): SourceStatusState {
+  if (outcome.credentialsConfigured === false) return "CREDENTIALS_NOT_CONFIGURED";
+  if (outcome.httpStatus === 401 || outcome.httpStatus === 403) return "AUTHENTICATION_REQUIRED";
+  if (outcome.httpStatus === 429) return "RATE_LIMITED";
+  return mapLegacyLiveState(outcome.legacyState);
+}

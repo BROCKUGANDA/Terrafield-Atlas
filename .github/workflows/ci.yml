@@ -43,7 +43,6 @@ jobs:
       TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test
       REDIS_URL: redis://127.0.0.1:56380/15
       TEST_REDIS_URL: redis://127.0.0.1:56380/15
-      TENANT_DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test?options=-c%20role%3Dterrafield_app
       REDIS_KEY_PREFIX: "terrafield:ci:"
     steps:
       - uses: actions/checkout@v4
@@ -65,14 +64,20 @@ jobs:
         run: bun run test
       - name: Integration tests
         run: bun run test:integration
+        env:
+          TENANT_DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test?options=-c%20role%3Dterrafield_app
       - name: PostgreSQL backup and restore drill
         run: bun run test:restore
         env:
           RESTORE_DRILL_DATABASE_URL: ${{ env.DATABASE_URL }}
       - name: PostgreSQL RLS and tenant proxy isolation
         run: bun run test:rls
+        env:
+          TENANT_DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test?options=-c%20role%3Dterrafield_app
       - name: Tenant database proxy integration
         run: bun test ./tests/tenant-rls.integration.ts
+        env:
+          TENANT_DATABASE_URL: postgresql://postgres@127.0.0.1:55434/terrafield_test?options=-c%20role%3Dterrafield_app
       - name: Enterprise Compose configuration
         run: |
           POSTGRES_PASSWORD=test NEXTAUTH_SECRET=test NEXTAUTH_URL=http://localhost:3000 \
