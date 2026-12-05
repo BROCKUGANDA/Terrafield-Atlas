@@ -7,23 +7,36 @@ const originalFetch = globalThis.fetch;
 const host = globalThis as typeof globalThis & { __terraSourceProbeMem?: Map<string, unknown> };
 afterEach(() => { globalThis.fetch = originalFetch; host.__terraSourceProbeMem?.clear(); });
 
-test('only a sparse FIRMS 404 proves host reachability; other HTTP errors stay degraded', async () => {
+test('only a sparse FIRMS 404 proves host reachability; other HTTP errors stay degraded (status 404)', async () => {
   const write = spyOn(db.dataSource, 'updateMany').mockResolvedValue({ count: 0 });
   try {
-    for (const status of [404, 429, 500]) {
-      globalThis.fetch = createFetchMock(async () => new Response(null, { status }));
-      const report = await sourceSigns(true);
-      const fireStream = report.signs.find((sign) => sign.key === 'FIRMS_STREAM');
-      if (status === 404) {
-        expect(report.summary.live).toBe(1);
-        expect(fireStream?.state).toBe('live');
-        expect(fireStream?.detail).toContain('no data established for this sampled tile/date');
-        expect(report.signs.filter((sign) => sign.key !== 'FIRMS_STREAM').every((sign) => sign.state !== 'live')).toBe(true);
-      } else {
-        expect(report.summary.live).toBe(0);
-        expect(report.signs.every((sign) => sign.state !== 'live')).toBe(true);
-      }
-    }
+    globalThis.fetch = createFetchMock(async () => new Response(null, { status: 404 }));
+    const report = await sourceSigns(true);
+    const fireStream = report.signs.find((sign) => sign.key === 'FIRMS_STREAM');
+    expect(report.summary.live).toBe(1);
+    expect(fireStream?.state).toBe('live');
+    expect(fireStream?.detail).toContain('no data established for this sampled tile/date');
+    expect(report.signs.filter((sign) => sign.key !== 'FIRMS_STREAM').every((sign) => sign.state !== 'live')).toBe(true);
+  } finally { write.mockRestore(); }
+});
+
+test('only a sparse FIRMS 404 proves host reachability; other HTTP errors stay degraded (status 429)', async () => {
+  const write = spyOn(db.dataSource, 'updateMany').mockResolvedValue({ count: 0 });
+  try {
+    globalThis.fetch = createFetchMock(async () => new Response(null, { status: 429 }));
+    const report = await sourceSigns(true);
+    expect(report.summary.live).toBe(0);
+    expect(report.signs.every((sign) => sign.state !== 'live')).toBe(true);
+  } finally { write.mockRestore(); }
+});
+
+test('only a sparse FIRMS 404 proves host reachability; other HTTP errors stay degraded (status 500)', async () => {
+  const write = spyOn(db.dataSource, 'updateMany').mockResolvedValue({ count: 0 });
+  try {
+    globalThis.fetch = createFetchMock(async () => new Response(null, { status: 500 }));
+    const report = await sourceSigns(true);
+    expect(report.summary.live).toBe(0);
+    expect(report.signs.every((sign) => sign.state !== 'live')).toBe(true);
   } finally { write.mockRestore(); }
 });
 
