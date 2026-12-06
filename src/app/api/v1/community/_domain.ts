@@ -43,6 +43,17 @@ export const attachmentCreateSchema = z.object({
   storageRef: z.string().trim().min(1).max(500),
 }).strict();
 
+export const attachmentScanSchema = z.object({
+  expectedVersion: expectedVersionSchema,
+  status: z.enum(['clean', 'rejected']),
+  scanner: z.string().trim().min(1).max(200),
+}).strict();
+
+/** Scan results are terminal: only a pending attachment can be marked clean or rejected, never the reverse. */
+export function nextAttachmentScanStatus(current: string, target: string): string | null {
+  return current === 'pending' && (target === 'clean' || target === 'rejected') ? target : null;
+}
+
 export const reportReviewSchema = z.object({
   expectedVersion: expectedVersionSchema,
   status: z.enum(['PROCESSING', 'NEEDS_CLARIFICATION', 'UNDER_REVIEW', 'VERIFIED', 'PARTIALLY_VERIFIED', 'REJECTED', 'ARCHIVED']),

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   assessmentCreateSchema, incidentCreateSchema, inTenant, interventionTransitionSchema,
-  nextAssessmentStatus, nextIncidentStatus, nextInterventionStatus, nextReportStatus,
+  attachmentScanSchema, nextAssessmentStatus, nextAttachmentScanStatus, nextIncidentStatus, nextInterventionStatus, nextReportStatus,
   publicReportDto, reportCreateSchema, versionMatches,
 } from '@/app/api/v1/community/_domain';
 
@@ -49,6 +49,14 @@ describe('human workflow state transitions', () => {
     expect(nextReportStatus('DUPLICATE', 'ARCHIVED')).toBe('ARCHIVED');
     expect(nextReportStatus('ARCHIVED', 'VERIFIED')).toBeNull();
     expect(nextReportStatus('UNDER_REVIEW', 'ARCHIVED')).toBeNull();
+    expect(nextAttachmentScanStatus('pending', 'clean')).toBe('clean');
+    expect(nextAttachmentScanStatus('pending', 'rejected')).toBe('rejected');
+    expect(nextAttachmentScanStatus('clean', 'rejected')).toBeNull();
+    expect(nextAttachmentScanStatus('rejected', 'clean')).toBeNull();
+    expect(nextAttachmentScanStatus('clean', 'pending')).toBeNull();
+    expect(attachmentScanSchema.parse({ expectedVersion: 2, status: 'clean', scanner: 'clamav-1.4' })).toEqual({ expectedVersion: 2, status: 'clean', scanner: 'clamav-1.4' });
+    expect(() => attachmentScanSchema.parse({ expectedVersion: 2, status: 'pending', scanner: 'clamav-1.4' })).toThrow();
+    expect(() => attachmentScanSchema.parse({ expectedVersion: 2, status: 'clean', scanner: '  ' })).toThrow();
   });
 
   test('incidents support assignment, monitoring and reasoned closure only from live states', () => {
