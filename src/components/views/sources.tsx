@@ -14,7 +14,10 @@ import { HudPanel, SectionHeader, StatusPill } from '@/components/ui-mc/kit';
 import { useCapabilities } from '@/components/system/capability-gate';
 import { FaultPanel } from '@/components/system/query-state';
 import { SourceStatusBadge } from '@/components/atlas/states';
-import { isSourceStatusState, mapLegacyLiveState } from '@/lib/design/source-status';
+import { mapLegacyLiveState } from '@/lib/design/source-status';
+import type { DatasetCatalogEntry } from '@/lib/providers/contract';
+
+type DatasetCatalogResponse = { datasets: DatasetCatalogEntry[] };
 
 export function SourcesView() {
   const capabilities = useCapabilities();
@@ -23,7 +26,7 @@ export function SourcesView() {
   const location = useSession((state) => state.location);
   const { toast } = useToast();
   const sources = useQuery({ queryKey: ['sources'], queryFn: api.sources, retry: 1 });
-  const datasets = useQuery({ queryKey: ['datasets'], queryFn: () => fetch('/api/v1/datasets').then(async (r) => { if (!r.ok) throw new Error('Dataset catalog unavailable'); return r.json() as Promise<{ datasets: Array<{ id: string; providerId: string; product: string; description: string; spatialResolution: string | null; temporalResolution: string | null; license: string; availabilityStatus: string; limitations: string[] }> }>; }), retry: 1 });
+  const datasets = useQuery({ queryKey: ['datasets'], queryFn: async () => { const response = await fetch('/api/v1/datasets'); if (!response.ok) throw new Error('Dataset catalog unavailable'); return response.json() as unknown as DatasetCatalogResponse; }, retry: 1 });
   const [form, setForm] = useState({ from: '', to: '', collections: '', geometry: '', limit: 20, checkAssets: false, year: 2024, layers: '' });
   const [result, setResult] = useState<StacSearchResponse | null>(null);
   const [rasterFile, setRasterFile] = useState<File | null>(null);
@@ -74,8 +77,8 @@ export function SourcesView() {
 
       <HudPanel className="flex flex-col gap-3">
         <div className="flex items-center gap-2"><Database className="h-4 w-4 text-aqua" /><h3 className="font-display text-sm font-bold uppercase tracking-wide-mc text-ink">Dataset catalog</h3><span className="telemetry ml-auto text-[10px] text-faint">{datasets.data?.datasets.length ?? 0} datasets</span></div>
-        <p className="text-[11px] leading-relaxed text-dim">Provider-backed catalog entries with declared license, coverage, and availability state. Availability is evidence-backed; missing or degraded sources remain visible.</p>
-        {datasets.isError ? <FaultPanel error={datasets.error} onRetry={() => datasets.refetch()} label="Dataset catalog" /> : <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Scrollable dataset catalog"><table className="mc-table w-full min-w-[900px]"><thead><tr><th>Dataset</th><th>Provider</th><th>Resolution</th><th>License</th><th>Availability</th><th>Limitations</th></tr></thead><tbody>{(datasets.data?.datasets ?? []).map((dataset) => <tr key={dataset.id} className="border-b border-edge/60 align-top last:border-0"><td className="px-2 py-2"><span className="text-ink">{dataset.product}</span><p className="mt-1 max-w-xl text-[10px] leading-relaxed text-faint">{dataset.description}</p></td><td className="telemetry px-2 py-2 text-dim">{dataset.providerId}</td><td className="telemetry px-2 py-2">{dataset.spatialResolution ?? '—'} / {dataset.temporalResolution ?? '—'}</td><td className="px-2 py-2 text-[11px] text-dim">{dataset.license}</td><td className="px-2 py-2"><SourceStatusBadge state={isSourceStatusState(dataset.availabilityStatus) ? dataset.availabilityStatus : mapLegacyLiveState(String(dataset.availabilityStatus).toLowerCase())} /></td><td className="px-2 py-2 text-[10px] text-faint">{dataset.limitations.join(' ') || '—'}</td></tr>)}</tbody></table></div>}
+        <p className="text-[11px] leading-relaxed text-dim">Provider-backed catalog entries with declared license, coverage, access method, update cadence, and limitations. Live availability is shown in the source register above and is not implied by catalog presence.</p>
+        {datasets.isError ? <FaultPanel error={datasets.error} onRetry={() => datasets.refetch()} label="Dataset catalog" /> : <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Scrollable dataset catalog"><table className="mc-table w-full min-w-[900px]"><thead><tr><th>Dataset</th><th>Provider</th><th>Resolution</th><th>License</th><th>Access</th><th>Limitations</th></tr></thead><tbody>{(datasets.data?.datasets ?? []).map((dataset) => <tr key={dataset.datasetId} className="border-b border-edge/60 align-top last:border-0"><td className="px-2 py-2"><span className="text-ink">{dataset.product}</span><p className="mt-1 max-w-xl text-[10px] leading-relaxed text-faint">{dataset.description}</p></td><td className="telemetry px-2 py-2 text-dim">{dataset.provider}</td><td className="telemetry px-2 py-2">{dataset.spatialResolution ?? '—'} / {dataset.temporalResolution ?? '—'}</td><td className="px-2 py-2 text-[11px] text-dim">{dataset.license}</td><td className="px-2 py-2 text-[11px] text-dim">{dataset.accessMethod}<span className="block text-[10px] text-faint">{dataset.authentication} · {dataset.updateCadence}</span></td><td className="px-2 py-2 text-[10px] text-faint">{dataset.limitations.map((limitation) => limitation.detail ? `${limitation.summary}: ${limitation.detail}` : limitation.summary).join(' ') || '—'}</td></tr>)}</tbody></table></div>}
       </HudPanel>
 
       <HudPanel className="flex flex-col gap-3 p-4">
