@@ -100,6 +100,11 @@ export async function decryptPayload(stored: StoredPayload, key: CryptoKey | nul
   return JSON.parse(new TextDecoder().decode(plaintext)) as OfflineMutationInput['payload'];
 }
 
+/** Re-encrypt a legacy plaintext queue payload; already-encrypted rows are unchanged. */
+export async function migrateLegacyStoredPayload(stored: StoredPayload, key: CryptoKey | null) {
+  if (stored.encryption !== 'none') return stored;
+  return encryptPayload(stored.payload, key);
+}
 function announceQueueChange(): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(QUEUE_EVENT));
 }
@@ -155,17 +160,25 @@ export async function enqueueMutation(input: OfflineMutationInput, scopeKey: str
   }
 }
 
-export async function listMutations(scopeKey: string): Promise<OfflineQueueRecord[]> {
+export async function listMutations(scopeKey: string) {
   const database = await openDatabase();
   const key = await getOrCreateKey();
   try {
-    const rows = await requestResult<StoredMutation[]>(database.transaction(MUTATIONS_STORE, 'readonly').objectStore(MUTATIONS_STORE).getAll());
-    const records = await Promise.all(rows.filter((row) => row.scopeKey === scopeKey).map(async (row) => {
+    const rows = await requestResult(database.transaction(MUTATIONS_STORE, 'readonly').objectStore(MUTATIONS_STORE).getAll());
+    const scopedRows = rows.filter((row) => row.scopeKey === scopeKey);
+    const records = await Promise.all(scopedRows.map(async (row) => {
       const payload = await decryptPayload(row.payload, key);
       // IndexedDB rows are written only from validated OfflineMutationInput values; decryption restores that discriminated payload.
-      const record = { ...row, payload } as OfflineQueueRecord;
-      return record;
+      return { ...row, payload } as OfflineQueueRecord;
     }));
+    const legacyRows = scopedRows.filter((row) => row.payload.encryption === 'none');
+    if (legacyRows.length > 0 && key) {
+      const migrated = await Promise.all(legacyRows.map(async (row) => ({ ...row, payload: await migrateLegacyStoredPayload(row.payload, key) })));
+      const transaction = database.transaction(MUTATIONS_STORE, 'readwrite');
+      const store = transaction.objectStore(MUTATIONS_STORE);
+      for (const row of migrated) store.put(row);
+      await transactionDone(transaction);
+    }
     return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   } finally {
     database.close();

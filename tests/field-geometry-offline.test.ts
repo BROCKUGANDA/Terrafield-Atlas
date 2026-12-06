@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseBoundaryGeoJson, parseFieldBoundaryGeoJson } from '@/lib/geo';
-import { decryptPayload, encryptPayload } from '@/lib/offline/queue';
+import { decryptPayload, encryptPayload, migrateLegacyStoredPayload } from '@/lib/offline/queue';
 
 const square = (lon: number, lat: number, size = 0.001): number[][][] => [[
   [lon, lat], [lon + size, lat], [lon + size, lat + size], [lon, lat + size], [lon, lat],
@@ -87,6 +87,18 @@ describe('offline queue privacy and shell caching', () => {
   test('refuses plaintext queue writes when WebCrypto is unavailable', async () => {
     const payload = { farmId: 'farm-1', type: 'observation', occurredAt: '2026-11-28T10:00:00.000Z', notes: 'private scouting note' };
     await expect(encryptPayload(payload, null)).rejects.toThrow('Secure offline storage is unavailable');
+  });
+
+  test('migrates legacy plaintext payloads to AES-GCM without changing the payload', async () => {
+    const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const payload = { farmId: 'farm-1', type: 'observation', occurredAt: '2026-11-28T10:00:00.000Z', notes: 'private scouting note' };
+    const legacy = { encryption: 'none' as const, payload };
+    const migrated = await migrateLegacyStoredPayload(legacy, key);
+    expect(migrated.encryption).toBe('aes-gcm');
+    expect(JSON.stringify(migrated)).not.toContain('private scouting note');
+    expect(await decryptPayload(migrated, key)).toEqual(payload);
+    expect(await migrateLegacyStoredPayload(migrated, key)).toBe(migrated);
+    await expect(migrateLegacyStoredPayload(legacy, null)).rejects.toThrow('Secure offline storage is unavailable');
   });
 
   test('service worker excludes private API and RSC responses from caching', () => {
