@@ -1,0 +1,33 @@
+name: Notify run
+
+# Posts a small JSON summary of completed CI / Deploy / Auto-promote runs to
+# RUN_NOTIFIER_WEBHOOK_URL (repository secret) when one is configured.
+# With no secret set this workflow is a no-op success: it never invents an
+# endpoint and never logs the webhook URL.
+on:
+  workflow_run:
+    workflows: [CI, Deploy to VPS, Auto-promote dev -> staging -> main]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    runs-on: [self-hosted, linux, x64, terrafield-vps]
+    steps:
+      - name: Post run summary when a notifier endpoint is configured
+        env:
+          RUN_NOTIFIER_WEBHOOK_URL: ${{ secrets.RUN_NOTIFIER_WEBHOOK_URL }}
+          RUN_WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -z "$RUN_NOTIFIER_WEBHOOK_URL" ]; then
+            echo "RUN_NOTIFIER_WEBHOOK_URL secret is not configured; skipping notification."
+            exit 0
+          fi
+          payload=$(printf '{"workflow":"%s","conclusion":"%s","url":"%s","sha":"%s"}' "$RUN_WORKFLOW" "$RUN_CONCLUSION" "$RUN_URL" "$RUN_SHA")
+          curl -sS -m 20 -X POST -H 'content-type: application/json' -d "$payload" "$RUN_NOTIFIER_WEBHOOK_URL" >/dev/null
+          echo "Run summary posted for $RUN_WORKFLOW ($RUN_CONCLUSION)."

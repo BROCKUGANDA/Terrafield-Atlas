@@ -5,6 +5,7 @@ import { visibleFarmScope, visibleWatchlistScope } from '@/lib/tenancy';
 import { enqueueJob } from '@/lib/queue';
 import { recordUsage } from '@/lib/commercial';
 import { assertEntitlement } from '@/lib/commercial';
+import { ModelGatewayError, modelGatewayConfig, summarizeWithModel } from '@/lib/intelligence/gateway';
 
 export const intelligenceQuerySchema = z.object({
   query: z.string().trim().min(3).max(1000),
@@ -241,7 +242,24 @@ export async function executeAgentRun(runId: string, context: TenantContext): Pr
       throw error;
     }
   }
-  const audited = { results, evidence, evidenceContract: buildEvidenceContract(plan, results, evidence), limitations: plan.limitations, auditedAt: new Date().toISOString() };
+  const evidenceContract = buildEvidenceContract(plan, results, evidence);
+  const audited: Record<string, unknown> = { results, evidence, evidenceContract, limitations: plan.limitations, auditedAt: new Date().toISOString() };
+  // Optional model narrative: deterministic results above are authoritative;
+  // a gateway failure is recorded, never allowed to fail the audited run.
+  if (modelGatewayConfig().enabled) {
+    try {
+      audited.narrative = await summarizeWithModel({
+        intent: plan.intent,
+        method: plan.method,
+        datasets: plan.datasets,
+        limitations: plan.limitations,
+        evidenceContract,
+        resultsSummary: results,
+      });
+    } catch (error) {
+      audited.narrativeError = error instanceof ModelGatewayError ? error.message : 'model narrative unavailable';
+    }
+  }
   await db.$transaction(async (tx) => {
     for (const item of evidence) await tx.evidenceReference.create({ data: { agentRunId: runId, ...item } });
     await tx.agentRun.update({ where: { id: runId }, data: { status: 'succeeded', resultJson: JSON.stringify(audited), limitationsJson: JSON.stringify(plan.limitations), finishedAt: new Date() } });
