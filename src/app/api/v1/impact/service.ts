@@ -60,6 +60,14 @@ function serializeObservation(row: ImpactObservationRow): ImpactObservationRecor
   };
 }
 
+function isMissingEvidence(evidence: unknown): boolean {
+  if (evidence === null || evidence === undefined) return true;
+  if (typeof evidence === 'string') return evidence.trim() === '';
+  if (Array.isArray(evidence)) return evidence.length === 0;
+  if (typeof evidence === 'object') return Object.keys(evidence).length === 0;
+  return false;
+}
+
 /** Sums only stored values and exposes every input ID; no imputation or cadence is invented. */
 export function summarizeImpactObservations(
   definition: ImpactDefinitionRow,
@@ -71,7 +79,7 @@ export function summarizeImpactObservations(
   const verifiedCount = observations.filter((row) => row.verificationStatus === 'verified').length;
   const missingNumeratorCount = observations.filter((row) => row.numerator === null).length;
   const missingDenominatorCount = observations.filter((row) => row.denominator === null).length;
-  const missingEvidenceCount = observations.filter((row) => row.evidence === null || row.evidence === undefined).length;
+  const missingEvidenceCount = observations.filter((row) => isMissingEvidence(row.evidence)).length;
   const completeParts = missingNumeratorCount === 0 && missingDenominatorCount === 0;
   const numeratorSum = completeParts ? observations.reduce((sum, row) => sum + row.numerator!, 0) : null;
   const denominatorSum = completeParts ? observations.reduce((sum, row) => sum + row.denominator!, 0) : null;
@@ -97,6 +105,7 @@ export function summarizeImpactObservations(
     verifiedCount,
     unverifiedCount: observations.length - verifiedCount,
     value: observations.length > 0 ? observations.reduce((sum, row) => sum + row.value, 0) : null,
+    verifiedValue: verifiedCount > 0 ? observations.filter((row) => row.verificationStatus === 'verified').reduce((sum, row) => sum + row.value, 0) : null,
     calculation: observations.length > 0 ? {
       operation: 'sum_recorded_values',
       formula: 'sum(ImpactMetricObservation.value) for visible observations whose stored period overlaps the requested period',

@@ -24,6 +24,7 @@ export interface ImpactMetricRecord {
   verifiedCount: number;
   unverifiedCount: number;
   value: number | null;
+  verifiedValue: number | null;
   calculation: {
     operation: 'sum_recorded_values';
     formula: string;

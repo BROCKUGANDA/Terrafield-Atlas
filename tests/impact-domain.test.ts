@@ -39,6 +39,7 @@ describe('impact calculation traceability', () => {
     expect(result.period).toEqual({ from: '2026-01-01', to: '2026-03-31' });
     expect(result.verifiedCount).toBe(1);
     expect(result.unverifiedCount).toBe(1);
+    expect(result.verifiedValue).toBe(80);
     expect(result.observations[0].evidence).toEqual({ recordId: 'evidence-obs-1' });
   });
 
@@ -58,8 +59,16 @@ describe('impact calculation traceability', () => {
     const result = summarizeImpactObservations(definition, [], { from: '2026-01-01', to: '2026-03-31' }, false);
     expect(result.state).toBe('empty');
     expect(result.value).toBeNull();
+    expect(result.verifiedValue).toBeNull();
     expect(result.calculation).toBeNull();
     expect(result.observationCount).toBe(0);
+  });
+
+  test('empty-object evidence counts as missing evidence, not present evidence', () => {
+    const withEmptyEvidence = { ...observation('obs-1', 80, 80, 100), evidenceJson: '{}' };
+    const withRealEvidence = observation('obs-2', 90, 90, 100);
+    const result = summarizeImpactObservations(definition, [withEmptyEvidence, withRealEvidence], { from: '2026-01-01', to: '2026-03-31' }, false);
+    expect(result.missingness.missingEvidenceCount).toBe(1);
   });
 
   test('truncated reads are marked incomplete and never presented as a complete sum', () => {

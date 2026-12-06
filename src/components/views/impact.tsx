@@ -38,6 +38,7 @@ function ImpactMetricCard({ metric }: { metric: ImpactMetricRecord }) {
           <p className="font-mono text-[10px] uppercase tracking-wide-mc text-faint">Recorded sum</p>
           <p className="mt-1 font-display text-2xl font-bold text-ink">{formatValue(metric.value)}</p>
           <p className="font-mono text-[10px] text-aqua">{metric.unit}</p>
+          {metric.unverifiedCount > 0 ? <p className="font-mono text-[10px] text-faint">Verified-only sum: {formatValue(metric.verifiedValue)} · {metric.verifiedCount} verified</p> : null}
         </div>
         <div className="rounded border border-edge/60 bg-panel/60 p-3"><p className="font-mono text-[10px] uppercase tracking-wide-mc text-faint">Observations</p><p className="mt-1 font-display text-2xl font-bold text-ink">{metric.observationCount}</p><p className="font-mono text-[10px] text-faint">{metric.verifiedCount} verified · {metric.unverifiedCount} unverified</p></div>
         <div className="rounded border border-edge/60 bg-panel/60 p-3"><p className="font-mono text-[10px] uppercase tracking-wide-mc text-faint">Numerator sum</p><p className="mt-1 font-display text-2xl font-bold text-ink">{formatValue(metric.calculation?.numeratorSum ?? null)}</p><p className="font-mono text-[10px] text-faint">Only when complete</p></div>
