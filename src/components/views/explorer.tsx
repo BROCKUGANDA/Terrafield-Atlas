@@ -94,8 +94,8 @@ export function ExplorerView() {
               </Field>
               <Field label="Year comparison">
                 <div className="flex gap-1.5">
-                  <Button type="button" variant="outline" disabled={!previousYearDate} onClick={() => { if (previousYearDate) setMapDate(previousYearDate); }} className="h-9 border-edge bg-transparent font-mono text-[11px] uppercase tracking-wide-mc text-dim hover:text-ink" aria-label="Same day last year for year-over-year comparison">-1 yr</Button>
-                  <Button type="button" variant="outline" disabled={nextYearDisabled} onClick={() => { if (nextYearDate) setMapDate(nextYearDate); }} className="h-9 border-edge bg-transparent font-mono text-[11px] uppercase tracking-wide-mc text-dim hover:text-ink" aria-label="Same day next year for year-over-year comparison">+1 yr</Button>
+                  <Button type="button" variant="outline" disabled={!previousYearDate} onClick={() => { if (previousYearDate) setMapDate(previousYearDate); }} className="h-9 border-edge bg-transparent font-mono text-[11px] uppercase tracking-wide-mc text-dim hover:text-ink" aria-label="-1 yr: same day last year for year-over-year comparison">-1 yr</Button>
+                  <Button type="button" variant="outline" disabled={nextYearDisabled} onClick={() => { if (nextYearDate) setMapDate(nextYearDate); }} className="h-9 border-edge bg-transparent font-mono text-[11px] uppercase tracking-wide-mc text-dim hover:text-ink" aria-label="+1 yr: same day next year for year-over-year comparison">+1 yr</Button>
                 </div>
               </Field>
               <Field label="Latitude">
