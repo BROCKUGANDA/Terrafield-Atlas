@@ -43,6 +43,12 @@ describe('human workflow state transitions', () => {
     expect(nextReportStatus('NEEDS_CLARIFICATION', 'SUBMITTED')).toBe('SUBMITTED');
     expect(nextReportStatus('VERIFIED', 'UNDER_REVIEW')).toBeNull();
     expect(nextReportStatus('SUBMITTED', 'DUPLICATE')).toBe('DUPLICATE');
+    expect(nextReportStatus('VERIFIED', 'ARCHIVED')).toBe('ARCHIVED');
+    expect(nextReportStatus('PARTIALLY_VERIFIED', 'ARCHIVED')).toBe('ARCHIVED');
+    expect(nextReportStatus('REJECTED', 'ARCHIVED')).toBe('ARCHIVED');
+    expect(nextReportStatus('DUPLICATE', 'ARCHIVED')).toBe('ARCHIVED');
+    expect(nextReportStatus('ARCHIVED', 'VERIFIED')).toBeNull();
+    expect(nextReportStatus('UNDER_REVIEW', 'ARCHIVED')).toBeNull();
   });
 
   test('incidents support assignment, monitoring and reasoned closure only from live states', () => {

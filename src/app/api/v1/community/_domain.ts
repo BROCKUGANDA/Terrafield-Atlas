@@ -45,7 +45,7 @@ export const attachmentCreateSchema = z.object({
 
 export const reportReviewSchema = z.object({
   expectedVersion: expectedVersionSchema,
-  status: z.enum(['PROCESSING', 'NEEDS_CLARIFICATION', 'UNDER_REVIEW', 'VERIFIED', 'PARTIALLY_VERIFIED', 'REJECTED']),
+  status: z.enum(['PROCESSING', 'NEEDS_CLARIFICATION', 'UNDER_REVIEW', 'VERIFIED', 'PARTIALLY_VERIFIED', 'REJECTED', 'ARCHIVED']),
   rationale: rationaleSchema,
 }).strict();
 export const consentWithdrawSchema = z.object({ expectedVersion: expectedVersionSchema }).strict();
@@ -164,6 +164,11 @@ export function nextReportStatus(current: string, target: string): string | null
     PROCESSING: ['NEEDS_CLARIFICATION', 'UNDER_REVIEW', 'VERIFIED', 'PARTIALLY_VERIFIED', 'REJECTED', 'DUPLICATE'],
     NEEDS_CLARIFICATION: ['SUBMITTED', 'PROCESSING', 'UNDER_REVIEW', 'VERIFIED', 'PARTIALLY_VERIFIED', 'REJECTED', 'DUPLICATE'],
     UNDER_REVIEW: ['PROCESSING', 'NEEDS_CLARIFICATION', 'VERIFIED', 'PARTIALLY_VERIFIED', 'REJECTED', 'DUPLICATE'],
+    VERIFIED: ['ARCHIVED'],
+    PARTIALLY_VERIFIED: ['ARCHIVED'],
+    REJECTED: ['ARCHIVED'],
+    DUPLICATE: ['ARCHIVED'],
+    ARCHIVED: [],
   };
   return allowed[current]?.includes(target) ? target : null;
 }
