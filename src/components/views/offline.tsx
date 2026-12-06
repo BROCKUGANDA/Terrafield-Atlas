@@ -83,6 +83,7 @@ export function OfflineView() {
   const [records, setRecords] = useState<OfflineQueueRecord[]>([]);
   const [lastSync, setLastSync] = useState<string | null>(null);
   const [encryption, setEncryption] = useState<'available' | 'unavailable'>('available');
+  const [legacyPlaintext, setLegacyPlaintext] = useState(0);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [queueError, setQueueError] = useState<string | null>(null);
@@ -125,6 +126,7 @@ export function OfflineView() {
       }
       setRecords([...merged.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       setEncryption(local.encryption);
+      setLegacyPlaintext(local.legacyPlaintext ?? 0);
       setLastSync([local.lastSync, remoteLastSync].filter((value): value is string => Boolean(value)).sort().at(-1) ?? null);
     } catch (error) {
       setQueueError(error instanceof Error ? error.message : 'The device queue could not be read.');
@@ -278,8 +280,9 @@ export function OfflineView() {
           <p className="font-mono text-[11px] text-dim">Last successful sync: {formatTime(lastSync)}</p>
         </div>
         <p className="text-xs leading-relaxed text-faint">
-          Device payload protection: {encryption === 'available' ? 'AES-GCM encrypted where WebCrypto is supported' : 'encryption unavailable; payload remains minimal on this device'}.
+          Device payload protection: {encryption === 'available' ? 'AES-GCM encrypted where WebCrypto is supported' : 'encryption unavailable; new offline changes are refused rather than stored in plaintext'}.
           The service worker caches only the application shell and public static assets, never private API responses.
+          {legacyPlaintext > 0 && <span> {legacyPlaintext} legacy plaintext payload(s) remain on this device; open the app in a secure context (HTTPS or localhost) so they can be migrated to AES-GCM.</span>}
         </p>
         {queueError && <p className="text-xs text-caution" role="status">{queueError}</p>}
       </HudPanel>

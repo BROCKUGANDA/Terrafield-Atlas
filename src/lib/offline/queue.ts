@@ -100,6 +100,11 @@ export async function decryptPayload(stored: StoredPayload, key: CryptoKey | nul
   return JSON.parse(new TextDecoder().decode(plaintext)) as OfflineMutationInput['payload'];
 }
 
+/** Count stored rows still in the legacy plaintext ('none') format. */
+export function countLegacyPlaintextRows(rows: readonly { payload: { encryption: string } }[]): number {
+  return rows.filter((row) => row.payload.encryption === 'none').length;
+}
+
 /** Re-encrypt a legacy plaintext queue payload; already-encrypted rows are unchanged. */
 export async function migrateLegacyStoredPayload(stored: StoredPayload, key: CryptoKey | null) {
   if (stored.encryption !== 'none') return stored;
@@ -250,7 +255,19 @@ export async function writeLastSync(value: string, scopeKey: string): Promise<vo
 
 export async function readQueueSummary(scopeKey: string): Promise<OfflineQueueSummary> {
   const [records, lastSync] = await Promise.all([listMutations(scopeKey), readLastSync(scopeKey)]);
-  return { records, encryption: globalThis.crypto?.subtle ? 'available' : 'unavailable', lastSync };
+  const database = await openDatabase();
+  try {
+    const rows = await requestResult(database.transaction(MUTATIONS_STORE, 'readonly').objectStore(MUTATIONS_STORE).getAll());
+    return {
+      records,
+      encryption: globalThis.crypto?.subtle ? 'available' : 'unavailable',
+      // Counted after listMutations, so opportunistic AES-GCM migration is reflected.
+      legacyPlaintext: countLegacyPlaintextRows(rows.filter((row) => row.scopeKey === scopeKey)),
+      lastSync,
+    };
+  } finally {
+    database.close();
+  }
 }
 
 export async function setMutationStatus(clientMutationId: string, status: OfflineStatus, error: string | null, currentVersion: number | null = null): Promise<void> {

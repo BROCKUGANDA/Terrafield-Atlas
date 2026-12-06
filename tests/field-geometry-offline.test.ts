@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fieldBoundariesOverlap, parseBoundaryGeoJson, parseFieldBoundaryGeoJson } from '@/lib/geo';
-import { decryptPayload, encryptPayload, migrateLegacyStoredPayload } from '@/lib/offline/queue';
+import { countLegacyPlaintextRows, decryptPayload, encryptPayload, migrateLegacyStoredPayload } from '@/lib/offline/queue';
 
 const square = (lon: number, lat: number, size = 0.001): number[][][] => [[
   [lon, lat], [lon + size, lat], [lon + size, lat + size], [lon, lat + size], [lon, lat],
@@ -108,6 +108,16 @@ describe('offline queue privacy and shell caching', () => {
     expect(await decryptPayload(migrated, key)).toEqual(payload);
     expect(await migrateLegacyStoredPayload(migrated, key)).toBe(migrated);
     await expect(migrateLegacyStoredPayload(legacy, null)).rejects.toThrow('Secure offline storage is unavailable');
+  });
+
+  test('counts only legacy plaintext rows for the offline summary', () => {
+    const payload = { farmId: 'farm-1', type: 'observation', occurredAt: '2026-11-28T10:00:00.000Z', notes: 'note' };
+    expect(countLegacyPlaintextRows([])).toBe(0);
+    expect(countLegacyPlaintextRows([
+      { payload: { encryption: 'none', payload } },
+      { payload: { encryption: 'aes-gcm', iv: 'iv', ciphertext: 'ct' } },
+      { payload: { encryption: 'none', payload } },
+    ])).toBe(2);
   });
 
   test('service worker excludes private API and RSC responses from caching', () => {

@@ -79,5 +79,6 @@ export type OfflineQueueRecord = OfflineMutationInput & {
 export interface OfflineQueueSummary {
   records: OfflineQueueRecord[];
   encryption: 'available' | 'unavailable';
+  legacyPlaintext: number;
   lastSync: string | null;
 }
