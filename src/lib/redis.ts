@@ -160,7 +160,7 @@ for _, key in ipairs(expired) do redis.call('DEL', key) end
 redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', '(' .. ARGV[3])
 local size = redis.call('ZCARD', KEYS[2])
 local evicted = {}
--- Millisecond scores can tie. Never evict the entry just written; choose from
+-- Scores carry microsecond precision. Never evict the entry just written; choose from
 -- the oldest candidates until the configured bound is satisfied.
 for _, key in ipairs(redis.call('ZRANGE', KEYS[2], 0, size - 1)) do
   if #evicted >= size - tonumber(ARGV[5]) then break end
@@ -330,6 +330,14 @@ export function createRedisRuntime(options: RedisRuntimeOptions = {}): RedisRunt
     return seconds * 1_000 + Math.floor(microseconds / 1_000);
   };
 
+  // Fractional-millisecond score for the bounded-JSON index: integer-ms
+  // scores tie on fast sequential writes, which made eviction order depend
+  // on lexicographic key hashes instead of insertion order.
+  const redisScore = async (): Promise<number> => {
+    const [seconds, microseconds] = await run(() => client.time());
+    return seconds * 1_000 + Number(microseconds) / 1_000;
+  };
+
   const runtime: RedisRuntime = {
     async getJson<T>(key: string) {
       const stored = await readStored<T>(key);
@@ -353,8 +361,9 @@ export function createRedisRuntime(options: RedisRuntimeOptions = {}): RedisRunt
       if (jsonBytes(serialized) > maxBytes) throw new RangeError(`Redis JSON payload exceeds ${maxBytes} bytes`);
       if (maxEntries !== undefined) {
         if (!Number.isInteger(maxEntries) || maxEntries < 1) throw new RangeError('maxEntries must be a positive integer');
+        const score = await redisScore();
         await run(() => client.eval(SET_BOUNDED_JSON_LUA, 2, jsonKey(key), `${prefix}json-index`,
-          serialized, String(Math.ceil(retentionMs)), String(now), String(now + retentionMs), String(maxEntries)));
+          serialized, String(Math.ceil(retentionMs)), String(score), String(now + retentionMs), String(maxEntries)));
       } else {
         await run(() => client.set(jsonKey(key), serialized, 'PX', Math.ceil(retentionMs)));
       }
