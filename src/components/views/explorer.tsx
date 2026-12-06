@@ -12,6 +12,7 @@ import { SectionHeader, HudPanel, CoordReadout } from '@/components/ui-mc/kit';
 import { QueryState, EmptyState } from '@/components/system/query-state';
 import { SkeletonBlock } from '@/components/system/skeletons';
 import { Crosshair } from 'lucide-react';
+import { shiftIsoDateYears } from '@/lib/map/gibs-availability';
 
 const EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -66,6 +67,9 @@ export function ExplorerView() {
   const sources = useQuery({ queryKey: ['sources'], queryFn: api.sources });
   const farms = useQuery({ queryKey: ['farms'], queryFn: api.farms, retry: 1, staleTime: 60_000 });
   const [maxMapDate] = React.useState(() => new Date(Date.now() - 86_400_000).toISOString().slice(0, 10));
+  const previousYearDate = shiftIsoDateYears(mapDate, -1);
+  const nextYearDate = shiftIsoDateYears(mapDate, 1);
+  const nextYearDisabled = !nextYearDate || nextYearDate > maxMapDate;
 
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-5">
@@ -87,6 +91,12 @@ export function ExplorerView() {
                   className="telemetry h-9 w-44 border-edge bg-panel text-xs text-dim"
                   aria-label="Observation date for GIBS layers"
                 />
+              </Field>
+              <Field label="Year comparison">
+                <div className="flex gap-1.5">
+                  <Button type="button" variant="outline" disabled={!previousYearDate} onClick={() => { if (previousYearDate) setMapDate(previousYearDate); }} className="h-9 border-edge bg-transparent font-mono text-[11px] uppercase tracking-wide-mc text-dim hover:text-ink" aria-label="Same day last year for year-over-year comparison">-1 yr</Button>
+                  <Button type="button" variant="outline" disabled={nextYearDisabled} onClick={() => { if (nextYearDate) setMapDate(nextYearDate); }} className="h-9 border-edge bg-transparent font-mono text-[11px] uppercase tracking-wide-mc text-dim hover:text-ink" aria-label="Same day next year for year-over-year comparison">+1 yr</Button>
+                </div>
               </Field>
               <Field label="Latitude">
                 <Input

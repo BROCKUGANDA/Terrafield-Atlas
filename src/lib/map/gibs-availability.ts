@@ -16,6 +16,21 @@ export function dailyGibsTileUrl(layer: DailyGibsLayer, date: string, lat: numbe
   return `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/${layer.id}/default/${date}/GoogleMapsCompatible_Level${zoom}/${zoom}/${y}/${x}.${extension}`;
 }
 
+/** Shift an ISO date by whole years for year-over-year comparison. Leap day clamps to Feb 28 in non-leap target years; invalid input returns null. */
+export function shiftIsoDateYears(date: string, years: number): string | null {
+  if (!Number.isInteger(years)) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) return null;
+  const year = Number(match[1]) + years;
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const effectiveDay = month === 2 && day === 29 && !isLeap ? 28 : day;
+  const shifted = new Date(Date.UTC(year, month - 1, effectiveDay));
+  if (shifted.getUTCFullYear() !== year || shifted.getUTCMonth() !== month - 1 || shifted.getUTCDate() !== effectiveDay) return null;
+  return shifted.toISOString().slice(0, 10);
+}
+
 export async function latestDailyGibsDate(
   layer: DailyGibsLayer,
   startDate: string,
