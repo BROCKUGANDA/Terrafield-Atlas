@@ -2,7 +2,7 @@
 # Create a checksummed PostgreSQL backup for a release gate.
 set -eu
 
-COMPOSE_FILES="${COMPOSE_FILES:-compose.yaml}"
+COMPOSE_FILES="${COMPOSE_FILES:--f compose.yaml}"
 BACKUP_DIR="${BACKUP_DIR:-/home/ubuntu/terrafield-backups}"
 POSTGRES_USER="${POSTGRES_USER:-postgres}"
 POSTGRES_DB="${POSTGRES_DB:-terrafield}"

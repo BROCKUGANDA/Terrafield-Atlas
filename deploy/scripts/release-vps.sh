@@ -9,6 +9,7 @@ TAG=${1:?usage: release-vps.sh IMAGE_TAG_VALUE}
 APP_DIR=${APP_DIR:-/opt/terrafield-atlas}
 cd "$APP_DIR"
 COMPOSE_FILES=${COMPOSE_FILES:--f compose.yaml -f compose.enterprise.yml -f compose.vps.yml}
+export COMPOSE_FILES
 BACKUP_DIR=${BACKUP_DIR:-$APP_DIR/backups}
 export BACKUP_DIR
 [ -f .env ] || { echo "deployment .env is required" >&2; exit 2; }

@@ -7,7 +7,7 @@ if [ "$#" -ne 2 ]; then
 fi
 IMAGE_TAR="$1"
 IMAGE_TAG="$2"
-COMPOSE_FILES="${COMPOSE_FILES:-compose.yaml}"
+COMPOSE_FILES="${COMPOSE_FILES:--f compose.yaml}"
 [ -s "$IMAGE_TAR" ] || { echo "image artifact is missing or empty" >&2; exit 2; }
 [ -f .env ] || { echo "deployment .env is required" >&2; exit 2; }
 
