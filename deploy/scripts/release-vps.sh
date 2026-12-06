@@ -18,6 +18,13 @@ docker image inspect "terrafield-atlas:$TAG" >/dev/null || { echo "image terrafi
 umask 077
 TENANT_TMP="$(mktemp .env.tenant.XXXXXX)"
 trap 'rm -f "$TENANT_TMP"' EXIT HUP INT TERM
+if [ "$(grep -c '^DATABASE_URL=' .env)" -eq 0 ]; then
+  # Prod compose derives DATABASE_URL from POSTGRES_* variables; materialize
+  # the resolved value so the tenant-env contract below has an explicit line.
+  derived_url=$(docker compose $COMPOSE_FILES config web 2>/dev/null | sed -n 's/^ *DATABASE_URL: //p' | head -n 1)
+  [ -n "$derived_url" ] || { echo 'deployment .env must contain exactly one DATABASE_URL' >&2; exit 2; }
+  printf '\nDATABASE_URL=%s\n' "$derived_url" >> .env
+fi
 [ "$(grep -c '^DATABASE_URL=' .env)" -eq 1 ] || { echo 'deployment .env must contain exactly one DATABASE_URL' >&2; exit 2; }
 awk '{ if ($0 ~ /^TENANT_DATABASE_URL=/) next; if ($0 ~ /^DATABASE_URL=/) { v = substr($0, 14); sep = index(v, "?") ? "&" : "?"; print "TENANT_DATABASE_URL=" v sep "options=-c%20role%3Dterrafield_app" } else print }' .env > "$TENANT_TMP"
 grep -q '^TENANT_DATABASE_URL=.*options=-c%20role%3Dterrafield_app' "$TENANT_TMP" || { echo 'tenant database URL generation failed' >&2; exit 2; }
