@@ -74,7 +74,12 @@ cp "$sqlite_backup" "$restore_to"
 echo 'rollback: verified SQLite artifact restored to a new path; original source retained'
 
 # --clean drops objects in this explicitly selected database before restoring.
-pg_restore --dbname="$target_url" --clean --if-exists --no-owner --no-privileges "$target_snapshot" || die "PostgreSQL snapshot restore failed"
+# Newer pg_dump clients emit SET transaction_timeout, unknown to older servers; strip it before replay.
+restore_sql=$(mktemp)
+pg_restore --clean --if-exists --no-owner --no-privileges --file="$restore_sql" "$target_snapshot" || { rm -f "$restore_sql"; die "PostgreSQL snapshot restore failed"; }
+grep -v '^SET transaction_timeout' "$restore_sql" > "$restore_sql.filtered"
+psql --dbname="$target_url" --single-transaction --set=ON_ERROR_STOP=1 --file="$restore_sql.filtered" >/dev/null || { rm -f "$restore_sql" "$restore_sql.filtered"; die "PostgreSQL snapshot restore failed"; }
+rm -f "$restore_sql" "$restore_sql.filtered"
 case "$snapshot_entries" in
   *_migration_checkpoint*) ;;
   *) psql --dbname="$target_url" --set=ON_ERROR_STOP=1 --command='DROP TABLE IF EXISTS "_migration_checkpoint"' || die "cannot remove migration checkpoint added after snapshot" ;;

@@ -11,6 +11,10 @@ const database = await createEmptyPostgresTestDatabase('tenant_proxy');
 process.env.DATABASE_URL = database.url;
 const setup = deployMigrations(database.url);
 if (setup.status !== 0) throw new Error(`${setup.stdout}\n${setup.stderr}`);
+// This suite exists to prove tenant-proxy RLS, so opt in explicitly; relying
+// on ambient TENANT_DATABASE_URL made the integration step silently degrade
+// to owner-bypass when that variable was absent.
+process.env.TENANT_RLS_TEST = '1';
 await enableTenantRlsTest(database.url);
 
 const { db, rawDb, withTenantContext } = await import('@/lib/db');

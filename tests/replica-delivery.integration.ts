@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import { createServer, type Server } from 'node:http';
 import { createPostgresTestDatabase, deployMigrations } from './postgres-test-database';
 
 if (process.env.TERRAFIELD_REPLICA_WORKER !== '1') {
@@ -130,12 +131,25 @@ if (process.env.TERRAFIELD_REPLICA_WORKER !== '1') {
     const fetch = spyOn(provider, 'fetchFiresForDate').mockImplementation(async (date) => ({
       date, detections: [], tiles: 1, tilesWithData: 0, dataAvailable: false,
     }));
-    const originalFetch = globalThis.fetch;
     const requests: Array<{ headers: Headers; body: string }> = [];
-    globalThis.fetch = Object.assign(async (_url: string | URL | Request, init?: RequestInit) => {
-      requests.push({ headers: new Headers(init?.headers), body: String(init?.body ?? '') });
-      return Response.json({ ok: true });
-    }, { preconnect: originalFetch.preconnect });
+    // Webhook delivery uses the DNS-pinned transport (not global fetch), so
+    // receive it with a real loopback HTTP server instead of a fetch mock.
+    const receiver: Server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(req.headers)) {
+          if (typeof value === 'string') headers.set(name, value);
+          else if (Array.isArray(value)) headers.set(name, value.join(', '));
+        }
+        requests.push({ headers, body: Buffer.concat(chunks).toString('utf8') });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve));
+    const receiverPort = (receiver.address() as { port: number }).port;
     const previous = {
       DIGEST_WEBHOOK_OFF: process.env.DIGEST_WEBHOOK_OFF,
       DIGEST_WEBHOOK_URL: process.env.DIGEST_WEBHOOK_URL,
@@ -143,8 +157,8 @@ if (process.env.TERRAFIELD_REPLICA_WORKER !== '1') {
       DIGEST_WEBHOOK_SECRET: process.env.DIGEST_WEBHOOK_SECRET,
     };
     process.env.DIGEST_WEBHOOK_OFF = '0';
-    process.env.DIGEST_WEBHOOK_URL = 'http://127.0.0.1:4317/digest';
-    process.env.DIGEST_WEBHOOK_ALLOWLIST = '127.0.0.1:4317';
+    process.env.DIGEST_WEBHOOK_URL = `http://127.0.0.1:${receiverPort}/digest`;
+    process.env.DIGEST_WEBHOOK_ALLOWLIST = `127.0.0.1:${receiverPort}`;
     process.env.DIGEST_WEBHOOK_SECRET = 'task7-webhook-secret-not-production';
     try {
       const evaluation = await runWatchlistEvaluation({
@@ -163,7 +177,7 @@ if (process.env.TERRAFIELD_REPLICA_WORKER !== '1') {
       expect(second.published).toBe(0);
       expect(requests).toHaveLength(1);
     } finally {
-      globalThis.fetch = originalFetch;
+      await new Promise<void>((resolve) => receiver.close(() => resolve()));
       fetch.mockRestore();
       for (const [key, value] of Object.entries(previous)) {
         if (value === undefined) delete process.env[key]; else process.env[key] = value;

@@ -116,6 +116,7 @@ export async function persistRasterAsset(input: {
       sourceHash,
       artifactRef,
       artifactBytes: parsed.artifactBytes,
+      scanStatus,
       statsJson: JSON.stringify(parsed.statistics),
       lineageJson: JSON.stringify({ ...parsed.lineage, artifactScan: parsed.artifactScan }),
       scannedAt: scanStatus === 'clean' ? new Date(parsed.artifactScan!.scannedAt!) : null,

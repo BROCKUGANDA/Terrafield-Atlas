@@ -235,12 +235,14 @@ export async function recoverStaleJobs(options: { limit?: number; now?: Date } =
       if (!job || job.status !== 'running'
         || (job.leaseExpiresAt !== null && job.leaseExpiresAt >= now)) return null;
 
+      // Delete by key + (holder when known) + expiry only. Requiring the
+      // lease row expiry to equal the job-row expiry broke cleanup whenever
+      // the two were written from separately constructed timestamps.
       await tx.jobLease.deleteMany({
         where: {
           key: jobLeaseKey(candidate.id),
           expiresAt: { lte: now },
           ...(job.leaseHolder !== null ? { holder: job.leaseHolder } : {}),
-          ...(job.leaseExpiresAt !== null ? { expiresAt: job.leaseExpiresAt } : {}),
         },
       });
       const exhausted = job.attempts + 1 >= job.maxAttempts;

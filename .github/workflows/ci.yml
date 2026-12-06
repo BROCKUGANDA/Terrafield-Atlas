@@ -63,6 +63,12 @@ jobs:
         run: bun run typecheck
       - name: Validate edge-case register
         run: bun run test:edge-register
+      - name: Install cutover test tools
+        run: |
+          if ! command -v sqlite3 >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y sqlite3
+          fi
+          sqlite3 --version
       - name: Unit tests
         run: bun run test
       - name: Integration tests

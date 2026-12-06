@@ -42,6 +42,7 @@ if (process.env.RASTER_UPLOAD_WORKER !== '1') {
 
   const metadata = {
     width: 2,
+    height: 2,
     crs: 'EPSG:4326',
     transform: [36, 1, 0.1, 0, -1, 0.1],
     bounds: [36, 0.8, 36.2, 1],

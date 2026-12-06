@@ -335,7 +335,8 @@ if (process.env.TERRAFIELD_JOBS_WORKER !== '1') {
     const queued = await db.processingJob.findUniqueOrThrow({ where: { id: payload.jobId } });
     expect(queued.type).toBe('power-ingest');
     expect(queued.ownerId).toBe(ownerId);
-    expect(queued.status).toBe('queued');
+    // The worker may legitimately lease the job before this read; both states prove durable enqueue.
+    expect(['queued', 'running']).toContain(queued.status);
     expect(await db.environmentalObservation.count()).toBe(0);
 
     const finished = await waitFor(async () => {
