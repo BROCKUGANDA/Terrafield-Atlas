@@ -332,11 +332,13 @@ function AssessmentDetail({
           {assessment.status === 'review' && <Field label="Publication note (optional)"><Textarea aria-label="Publication note" maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} /></Field>}
           {assessment.status === 'published' && !alert && <fieldset className="border border-edge p-3"><legend className="px-1 font-mono text-[9px] uppercase tracking-wide-mc text-faint">Issue alert — pending deliveries only</legend><div className="flex flex-wrap gap-3">{ALERT_CHANNELS.map((channel) => <label key={channel} className="flex min-h-8 items-center gap-2 text-xs text-dim"><input type="checkbox" checked={channels.includes(channel)} onChange={(event) => setChannels((current) => event.target.checked ? [...current, channel] : current.filter((item) => item !== channel))} />{channel.replaceAll('_', ' ')}</label>)}</div></fieldset>}
           {alert && alert.status !== 'closed' && <Field label="Closure reason"><Textarea aria-label="Closure reason" maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>}
+          {assessment.status === 'published' && !alert && <Field label="Assessment closure reason"><Textarea aria-label="Assessment closure reason" maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>}
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
           {assessment.status === 'draft' && <Button disabled={!canReview || !note.trim() || pendingAction !== null} onClick={() => onAction('review', { note })}><ClipboardCheck className="mr-2 h-4 w-4" />Submit for review</Button>}
           {assessment.status === 'review' && <Button disabled={!canReview || pendingAction !== null} onClick={() => onAction('publish', note.trim() ? { note } : {})}><ShieldCheck className="mr-2 h-4 w-4" />Publish reviewed assessment</Button>}
           {assessment.status === 'published' && !alert && <Button disabled={!canReview || channels.length === 0 || pendingAction !== null} onClick={() => onAction('issue', { assessmentId: assessment.id, channels })}><Send className="mr-2 h-4 w-4" />Issue alert</Button>}
+          {assessment.status === 'published' && !alert && <Button variant="outline" disabled={!canReview || !reason.trim() || pendingAction !== null} onClick={() => onAction('close-assessment', { reason })}><X className="mr-2 h-4 w-4" />Close assessment</Button>}
           {alert && ['issued', 'delivered'].includes(alert.status) && <Button variant="outline" disabled={!authenticated || pendingAction !== null} onClick={() => onAction('acknowledge', {})}><Check className="mr-2 h-4 w-4" />Acknowledge as signed-in actor</Button>}
           {alert && alert.status !== 'closed' && <Button variant="outline" disabled={!canReview || !reason.trim() || pendingAction !== null} onClick={() => onAction('close', { reason })}><X className="mr-2 h-4 w-4" />Close alert</Button>}
           {pendingAction && <span role="status" className="inline-flex items-center gap-2 text-xs text-faint"><Loader2 className="h-3.5 w-3.5 animate-spin" />{pendingAction}…</span>}
@@ -409,7 +411,9 @@ export function HazardsView() {
       const alertId = detail.data?.assessment.alerts?.[0]?.id;
       const path = name === 'issue'
         ? '/api/v1/alerts'
-        : name === 'acknowledge' || name === 'close'
+        : name === 'close-assessment'
+          ? `/api/v1/hazards/${selectedId}/close`
+          : name === 'acknowledge' || name === 'close'
           ? `/api/v1/alerts/${alertId}/${name}`
           : `/api/v1/hazards/${selectedId}/${name}`;
       return request<{ assessment?: HazardAssessmentRecord; alert?: IntelligenceAlertRecord }>(path, { method: 'POST', body: JSON.stringify(body) });

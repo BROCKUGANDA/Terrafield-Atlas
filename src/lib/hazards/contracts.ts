@@ -72,6 +72,7 @@ export const updateAssessmentSchema = assessmentFieldsObject.partial().strict().
 
 export const reviewAssessmentSchema = z.object({ note: boundedText(1000) }).strict();
 export const publishAssessmentSchema = z.object({ note: z.string().trim().max(1000).optional() }).strict();
+export const closeAssessmentSchema = z.object({ reason: boundedText(1000) }).strict();
 export const issueAlertSchema = z.object({
   assessmentId: z.string().trim().min(1).max(128),
   channels: z.array(z.enum(ALERT_CHANNELS)).min(1).max(ALERT_CHANNELS.length),
