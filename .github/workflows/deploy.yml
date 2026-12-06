@@ -52,4 +52,4 @@ jobs:
         run: |
           ssh -i "$DEPLOY_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
             "$PROD_USER@$PROD_HOST" \
-            "cd $PROD_APP_DIR && docker load -i /tmp/terrafield-$SHORT.tar && ./deploy/scripts/release-vps.sh $SHORT"
+            "cd $PROD_APP_DIR && docker load -i /tmp/terrafield-$SHORT.tar && bash ./deploy/scripts/release-vps.sh $SHORT"
