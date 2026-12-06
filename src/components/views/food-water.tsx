@@ -17,7 +17,7 @@ import { useCapabilities } from '@/components/system/capability-gate';
 type FoodList = { assessments: FoodAssessmentRecord[]; count: number; nextCursor: string | null };
 type WaterList = { assessments: WaterAssessmentRecord[]; count: number; nextCursor: string | null };
 type RestorationList = { projects: RestorationProjectRecord[]; count: number; nextCursor: string | null };
-type AssessmentAction = 'review' | 'publish';
+type AssessmentAction = 'review' | 'publish' | 'close';
 
 const inputClass = 'h-9 w-full rounded-md border border-edge bg-panel px-3 text-xs text-ink placeholder:text-faint focus:outline-none focus:ring-1 focus:ring-aqua';
 const labelClass = 'grid gap-1.5 font-mono text-[10px] uppercase tracking-wide-mc text-faint';
@@ -37,12 +37,13 @@ function errorMessage(error: unknown): string {
 }
 
 function AssessmentActions({ status, version, busy, canWrite, onAction }: {
-  status: 'draft' | 'reviewed' | 'published';
+  status: 'draft' | 'reviewed' | 'published' | 'closed';
   version: number;
   busy: boolean;
   canWrite: boolean;
-  onAction: (action: AssessmentAction) => void;
+  onAction: (action: AssessmentAction, reason?: string) => void;
 }) {
+  const [closeReason, setCloseReason] = useState('');
   if (!canWrite) {
     return <div className="flex flex-wrap items-center gap-2"><StatusPill status="read-only evidence" pulse={false} /><span className="font-mono text-[10px] text-faint">v{version}</span></div>;
   }
@@ -59,6 +60,13 @@ function AssessmentActions({ status, version, busy, canWrite, onAction }: {
         </Button>
       ) : null}
       {status === 'published' ? <StatusPill status="human reviewed · published" pulse={false} className="border-signal/40 text-signal" /> : null}
+      {status === 'published' ? (
+        <span className="flex flex-wrap items-center gap-2">
+          <textarea aria-label="Assessment closure reason" maxLength={1000} rows={1} value={closeReason} onChange={(event) => setCloseReason(event.target.value)} placeholder="Closure reason" className={`${inputClass} w-56`} />
+          <Button size="sm" variant="outline" disabled={busy || !closeReason.trim()} onClick={() => onAction('close', closeReason.trim())} className="font-mono text-[10px] uppercase tracking-wide-mc">Close assessment</Button>
+        </span>
+      ) : null}
+      {status === 'closed' ? <StatusPill status="closed" pulse={false} /> : null}
       <span className="self-center font-mono text-[10px] text-faint">v{version}</span>
     </div>
   );
@@ -68,7 +76,7 @@ function FoodAssessmentCard({ assessment, busy, canWrite, onAction }: {
   assessment: FoodAssessmentRecord;
   busy: boolean;
   canWrite: boolean;
-  onAction: (action: AssessmentAction) => void;
+  onAction: (action: AssessmentAction, reason?: string) => void;
 }) {
   return (
     <HudPanel calm className="flex flex-col gap-4">
@@ -132,7 +140,7 @@ function WaterAssessmentCard({ assessment, busy, canWrite, onAction }: {
   assessment: WaterAssessmentRecord;
   busy: boolean;
   canWrite: boolean;
-  onAction: (action: AssessmentAction) => void;
+  onAction: (action: AssessmentAction, reason?: string) => void;
 }) {
   return (
     <HudPanel calm className="flex flex-col gap-4">
@@ -287,10 +295,10 @@ export function FoodWaterView() {
     onError: (error) => toast({ title: 'Project not created', description: errorMessage(error), variant: 'destructive' }),
   });
   const assessmentAction = useMutation({
-    mutationFn: ({ kind, id, action, version }: { kind: 'food-security' | 'water'; id: string; action: AssessmentAction; version: number }) => request<{ assessment: FoodAssessmentRecord | WaterAssessmentRecord }>(`/api/v1/${kind}/${id}/${action}`, {
-      method: 'POST', body: JSON.stringify({ expectedVersion: version }),
+    mutationFn: ({ kind, id, action, version, reason }: { kind: 'food-security' | 'water'; id: string; action: AssessmentAction; version: number; reason?: string }) => request<{ assessment: FoodAssessmentRecord | WaterAssessmentRecord }>(`/api/v1/${kind}/${id}/${action}`, {
+      method: 'POST', body: JSON.stringify({ expectedVersion: version, ...(action === 'close' ? { reason: reason ?? '' } : {}) }),
     }),
-    onSuccess: (_data, variables) => { invalidate(); toast({ title: variables.action === 'review' ? 'Human review recorded' : 'Assessment published' }); },
+    onSuccess: (_data, variables) => { invalidate(); toast({ title: variables.action === 'review' ? 'Human review recorded' : variables.action === 'close' ? 'Assessment closed' : 'Assessment published' }); },
     onError: (error) => toast({ title: 'Assessment transition refused', description: errorMessage(error), variant: 'destructive' }),
   });
   const projectTransition = useMutation({
@@ -365,8 +373,8 @@ export function FoodWaterView() {
 
       {tab !== 'restoration' && !canWriteCurrentAssessment ? <HudPanel calm><p className="text-xs text-dim">Published summaries are public and read-only. Authoring, human review and publication require the corresponding server-issued write permission.</p></HudPanel> : null}
 
-      {tab === 'food' ? <QueryState isLoading={food.isLoading} isError={food.isError} error={food.error} onRetry={() => food.refetch()} label="Food assessments" isEmpty={(food.data?.count ?? 0) === 0} empty={<EmptyState label="Food assessments" hint="No published public assessments or visible workspace drafts exist. No food-security score is generated." />}><div className="flex flex-col gap-4">{food.data?.assessments.map((assessment) => <FoodAssessmentCard key={assessment.id} assessment={assessment} busy={assessmentAction.isPending} canWrite={canWriteFood} onAction={(action) => assessmentAction.mutate({ kind: 'food-security', id: assessment.id, action, version: assessment.version })} />)}</div></QueryState> : null}
-      {tab === 'water' ? <QueryState isLoading={water.isLoading} isError={water.isError} error={water.error} onRetry={() => water.refetch()} label="Water assessments" isEmpty={(water.data?.count ?? 0) === 0} empty={<EmptyState label="Water assessments" hint="No published public assessments or visible workspace drafts exist. Product references and procedures are required for drafts." />}><div className="flex flex-col gap-4">{water.data?.assessments.map((assessment) => <WaterAssessmentCard key={assessment.id} assessment={assessment} busy={assessmentAction.isPending} canWrite={canWriteWater} onAction={(action) => assessmentAction.mutate({ kind: 'water', id: assessment.id, action, version: assessment.version })} />)}</div></QueryState> : null}
+      {tab === 'food' ? <QueryState isLoading={food.isLoading} isError={food.isError} error={food.error} onRetry={() => food.refetch()} label="Food assessments" isEmpty={(food.data?.count ?? 0) === 0} empty={<EmptyState label="Food assessments" hint="No published public assessments or visible workspace drafts exist. No food-security score is generated." />}><div className="flex flex-col gap-4">{food.data?.assessments.map((assessment) => <FoodAssessmentCard key={assessment.id} assessment={assessment} busy={assessmentAction.isPending} canWrite={canWriteFood} onAction={(action, reason) => assessmentAction.mutate({ kind: 'food-security', id: assessment.id, action, version: assessment.version, reason })} />)}</div></QueryState> : null}
+      {tab === 'water' ? <QueryState isLoading={water.isLoading} isError={water.isError} error={water.error} onRetry={() => water.refetch()} label="Water assessments" isEmpty={(water.data?.count ?? 0) === 0} empty={<EmptyState label="Water assessments" hint="No published public assessments or visible workspace drafts exist. Product references and procedures are required for drafts." />}><div className="flex flex-col gap-4">{water.data?.assessments.map((assessment) => <WaterAssessmentCard key={assessment.id} assessment={assessment} busy={assessmentAction.isPending} canWrite={canWriteWater} onAction={(action, reason) => assessmentAction.mutate({ kind: 'water', id: assessment.id, action, version: assessment.version, reason })} />)}</div></QueryState> : null}
       {canWriteEcosystem ? <>
       {tab === 'restoration' ? <QueryState isLoading={restoration.isLoading} isError={restoration.isError} error={restoration.error} onRetry={() => restoration.refetch()} label="Restoration projects" isEmpty={(restoration.data?.count ?? 0) === 0} empty={<EmptyState label="Restoration projects" hint="No projects exist in this workspace. Proposed projects advance through active and monitoring before a recorded completion outcome." />}><div className="flex flex-col gap-4">{restoration.data?.projects.map((project) => <RestorationCard key={project.id} project={project} busy={projectTransition.isPending} outcome={projectOutcomes[project.id] ?? ''} onOutcomeChange={(value) => setProjectOutcomes((current) => ({ ...current, [project.id]: value }))} onTransition={(status, outcome) => projectTransition.mutate({ id: project.id, status, version: project.version, outcome })} />)}</div></QueryState> : null}
       </> : null}

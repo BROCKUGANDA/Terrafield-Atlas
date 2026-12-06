@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const ASSESSMENT_STATUSES = ['draft', 'reviewed', 'published'] as const;
+export const ASSESSMENT_STATUSES = ['draft', 'reviewed', 'published', 'closed'] as const;
 export type AssessmentStatus = (typeof ASSESSMENT_STATUSES)[number];
 
 const boundedText = (max: number) => z.string().trim().min(1).max(max);
@@ -58,6 +58,7 @@ export const waterAssessmentUpdateSchema = waterAssessmentFieldsSchema.partial()
 
 export const reviewAssessmentSchema = z.object({ expectedVersion: expectedVersion }).strict();
 export const publishAssessmentSchema = z.object({ expectedVersion: expectedVersion }).strict();
+export const closeAssessmentSchema = z.object({ expectedVersion: expectedVersion, reason: boundedText(1000) }).strict();
 
 export interface MarketAggregate {
   key: string;

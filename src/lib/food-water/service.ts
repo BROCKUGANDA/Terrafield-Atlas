@@ -152,7 +152,7 @@ export function environmentalReadScope(context: TenantContext): Prisma.Environme
 }
 
 export function assessmentTransitionAllowed(current: AssessmentStatus, target: AssessmentStatus): boolean {
-  return (current === 'draft' && target === 'reviewed') || (current === 'reviewed' && target === 'published');
+  return (current === 'draft' && target === 'reviewed') || (current === 'reviewed' && target === 'published') || (current === 'published' && target === 'closed');
 }
 
 export function isAssessmentStatus(value: string): value is AssessmentStatus {
@@ -420,4 +420,8 @@ export function serializeWaterAssessment(row: WaterAssessmentRow): WaterAssessme
 
 export function canPublishAssessment(status: AssessmentStatus, reviewerId: string | null): boolean {
   return status === 'reviewed' && reviewerId !== null;
+}
+
+export function canCloseAssessment(status: AssessmentStatus): boolean {
+  return assessmentTransitionAllowed(status, 'closed');
 }

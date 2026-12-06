@@ -3,9 +3,10 @@ import type { Prisma } from '@prisma/client';
 import type { TenantContext } from '@/lib/tenancy';
 import {
   aggregateMarketPrices, assessmentOwnerScope, assessmentReadScope, assessmentTransitionAllowed,
-  buildFoodSummary, buildWaterReferences, canPublishAssessment, InvalidEvidenceError, nonPublicObservationIds,
+  buildFoodSummary, buildWaterReferences, canCloseAssessment, canPublishAssessment, InvalidEvidenceError, nonPublicObservationIds,
 } from '@/lib/food-water/service';
 import { restorationTransitionAllowed } from '@/lib/food-water/restoration';
+import { closeAssessmentSchema } from '@/lib/food-water/contracts';
 
 const personal: TenantContext = {
   userId: 'user-a', organizationId: null, organizationName: null, role: 'personal',
@@ -98,6 +99,13 @@ describe('assessment review gates and privacy', () => {
     expect(assessmentTransitionAllowed('draft', 'published')).toBe(false);
     expect(assessmentTransitionAllowed('published', 'reviewed')).toBe(false);
     expect(assessmentTransitionAllowed('reviewed', 'draft')).toBe(false);
+    expect(assessmentTransitionAllowed('published', 'closed')).toBe(true);
+    expect(assessmentTransitionAllowed('closed', 'published')).toBe(false);
+    expect(canCloseAssessment('published')).toBe(true);
+    expect(canCloseAssessment('draft')).toBe(false);
+    expect(closeAssessmentSchema.parse({ expectedVersion: 3, reason: 'Period concluded' })).toEqual({ expectedVersion: 3, reason: 'Period concluded' });
+    expect(() => closeAssessmentSchema.parse({ expectedVersion: 3 })).toThrow();
+    expect(() => closeAssessmentSchema.parse({ expectedVersion: 3, reason: '  ' })).toThrow();
   });
 
   test('unreviewed or reviewer-less assessments cannot become public', () => {
