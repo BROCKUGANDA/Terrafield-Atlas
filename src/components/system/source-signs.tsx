@@ -5,6 +5,7 @@ import { RadioTower, Satellite } from 'lucide-react';
 import { api, type SourceSign, type SourceSignState } from '@/lib/api-client';
 import { useSession } from '@/components/state/store';
 import { cn } from '@/lib/utils';
+import { legacySourceSignMeta } from '@/lib/design/source-status';
 
 /**
  * LIVE source signs — chips backed by real reachability probes
@@ -17,12 +18,13 @@ import { cn } from '@/lib/utils';
  *   - every other upstream gets the same treatment. Latency shown per chip.
  */
 
-const STATE_TONE: Record<SourceSignState, { dot: string; text: string; label: string }> = {
-  live: { dot: 'bg-signal', text: 'text-signal', label: 'LIVE' },
-  degraded: { dot: 'bg-caution', text: 'text-caution', label: 'DEGRADED' },
-  unreachable: { dot: 'bg-crit', text: 'text-crit', label: 'UNREACHABLE' },
-  checking: { dot: 'bg-aqua anim-blink', text: 'text-faint', label: 'CHECKING' },
+const STATE_TONE_DOT: Record<SourceSignState, { dot: string; text: string }> = {
+  live: { dot: 'bg-signal', text: 'text-signal' },
+  degraded: { dot: 'bg-caution', text: 'text-caution' },
+  unreachable: { dot: 'bg-crit', text: 'text-crit' },
+  checking: { dot: 'bg-aqua anim-blink', text: 'text-faint' },
 };
+
 
 export const SOURCE_SIGN_POLL_MS = 60_000;
 
@@ -37,7 +39,8 @@ export function useSourceSigns() {
 }
 
 export function SourceSignChip({ sign, short }: { sign: SourceSign; short?: boolean }) {
-  const tone = STATE_TONE[sign.state] ?? STATE_TONE.checking;
+  const tone = STATE_TONE_DOT[sign.state] ?? STATE_TONE_DOT.checking;
+  const canonical = legacySourceSignMeta(sign.state);
   const name = short
     ? sign.key === 'FIRMS_API'
       ? 'FIRMS API'
@@ -55,12 +58,12 @@ export function SourceSignChip({ sign, short }: { sign: SourceSign; short?: bool
         'inline-flex max-w-full items-center gap-1.5 rounded-sm border px-2 py-1 font-mono text-[10px] uppercase tracking-wide-mc',
         sign.state === 'live' ? 'border-signal/40 bg-signal/5 text-dim' : 'border-edge bg-panel-2/60 text-dim',
       )}
-      title={`${sign.label} — ${sign.state.toUpperCase()} · ${sign.detail} · probed ${sign.checkedAt}`}
+      title={`${sign.label} — ${canonical.label}: ${canonical.description} · ${sign.detail} · probed ${sign.checkedAt}`}
     >
       <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', tone.dot, sign.state === 'live' && 'anim-pulse-soft')} aria-hidden />
       <span className="truncate">{name}</span>
       <span className={cn('shrink-0', tone.text)}>
-        {tone.label}
+        {canonical.label}
         {sign.latencyMs !== null && sign.state === 'live' ? ` ${sign.latencyMs}ms` : ''}
       </span>
     </span>
@@ -103,7 +106,7 @@ export function SourceSignsSummaryChip() {
   const total = signs.length;
 
   const state: SourceSignState = signs.length === 0 ? 'checking' : !stream ? 'checking' : stream.state === 'live' ? (live === total ? 'live' : 'degraded') : 'unreachable';
-  const tone = STATE_TONE[state];
+  const tone = STATE_TONE_DOT[state];
   const label =
     signs.length === 0
       ? 'src chk···'

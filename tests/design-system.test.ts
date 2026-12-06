@@ -5,6 +5,7 @@ import { ATLAS_THEMES, contrastRatio, isAtlasThemeId, themeContrastReport } from
 import {
   SOURCE_STATUS_META,
   isSourceStatusState,
+  legacySourceSignMeta,
   mapLegacyLiveState,
   sourceStatusMeta,
 } from "@/lib/design/source-status";
@@ -60,6 +61,17 @@ describe("canonical source status (directive 6.7)", () => {
     expect(mapLegacyLiveState("checking")).toBe("DEGRADED");
     expect(mapLegacyLiveState("something-new")).toBe("DEGRADED");
     expect(sourceStatusMeta("COVERAGE_GAP").tone).toBe("info");
+  });
+
+  test("live source-sign chips use canonical labels without hiding checking", () => {
+    expect(legacySourceSignMeta("live")).toMatchObject({ label: "AVAILABLE" });
+    expect(legacySourceSignMeta("live").description).toContain("Source responded");
+    expect(legacySourceSignMeta("degraded").label).toBe("DEGRADED");
+    expect(legacySourceSignMeta("unreachable").label).toBe("UNREACHABLE");
+    expect(legacySourceSignMeta("checking")).toEqual({
+      label: "CHECKING",
+      description: "Probe in flight; availability has not been established yet.",
+    });
   });
 });
 

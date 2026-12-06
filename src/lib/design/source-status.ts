@@ -53,6 +53,16 @@ export function isSourceStatusState(value: string): value is SourceStatusState {
  * canonical states. "checking" (probe in flight, outcome unknown) maps to
  * DEGRADED: availability has not been established yet.
  */
+export function legacySourceSignMeta(legacyState: string): { label: string; description: string } {
+  // Probe-in-flight is not yet a health verdict; preserve the explicit
+  // checking label instead of implying degraded availability.
+  if (legacyState === "checking") {
+    return { label: "CHECKING", description: "Probe in flight; availability has not been established yet." };
+  }
+  const meta = sourceStatusMeta(mapLegacyLiveState(legacyState));
+  return { label: meta.label.toUpperCase(), description: meta.description };
+}
+
 export function mapLegacyLiveState(legacy: string): SourceStatusState {
   switch (legacy) {
     case "live":
