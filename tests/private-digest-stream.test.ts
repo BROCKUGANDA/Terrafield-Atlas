@@ -95,7 +95,14 @@ if (process.env.PRIVATE_STREAM_WORKER !== '1') {
       await new Promise((resolve) => setTimeout(resolve, 1100));
       // Both b streams share the same active account; only the short token expires.
       expect((await hub.publishPrivate('digest', {}, b.id)).delivered).toBe(1);
-      expect((await short.read()).done).toBe(true);
+      // A queued keepalive comment may precede the close frame; drain until done.
+      let shortDone = false;
+      const shortDeadline = Date.now() + 5_000;
+      while (!shortDone && Date.now() < shortDeadline) {
+        const result = await Promise.race([short.read(), Bun.sleep(250).then(() => null)]);
+        if (result?.done) shortDone = true;
+      }
+      expect(shortDone).toBe(true);
       await db.accountUser.delete({ where: { id: b.id } });
       expect((await hub.publishPrivate('digest', {}, b.id)).delivered).toBe(0);
       expect(hub.publish('public', {}).delivered).toBe(2);
