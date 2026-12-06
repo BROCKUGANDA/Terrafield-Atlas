@@ -5,6 +5,7 @@ import {
 } from '@/lib/api/helpers';
 import { requirePermission, resolveTenantContext, visibleFarmScope } from '@/lib/tenancy';
 import { assertFarmWritable, fieldCreateData, fieldCreateSchema } from '@/lib/offline/domain';
+import { fieldBoundariesOverlap } from '@/lib/geo';
 
 /** GET /api/v1/fields — list fields visible through their parent farm. */
 export const GET = apiHandler(async (req, { correlationId }) => {
@@ -40,6 +41,11 @@ export const POST = apiHandler((req, { correlationId }) => withIdempotency(req, 
   const data = fieldCreateData(parsed.data, userId, context.organizationId);
   if (farm.organizationId !== context.organizationId) {
     return errorResponse(403, 'ORGANIZATION_MISMATCH', 'field scope must match the active workspace', correlationId);
+  }
+  if (typeof data.boundaryGeoJson === 'string') {
+    const siblings = await db.field.findMany({ where: { farmId: parsed.data.farmId }, select: { id: true, name: true, boundaryGeoJson: true } });
+    const conflict = siblings.find((sibling) => sibling.boundaryGeoJson && fieldBoundariesOverlap(data.boundaryGeoJson as string, sibling.boundaryGeoJson));
+    if (conflict) return errorResponse(400, 'FIELD_BOUNDARY_OVERLAP', 'field boundary overlaps an existing field on this farm', correlationId, { conflictingFieldId: conflict.id, conflictingFieldName: conflict.name });
   }
   return {
     commit: async (tx) => {

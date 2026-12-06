@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { parseBoundaryGeoJson, parseFieldBoundaryGeoJson } from '@/lib/geo';
+import { fieldBoundariesOverlap, parseBoundaryGeoJson, parseFieldBoundaryGeoJson } from '@/lib/geo';
 import { decryptPayload, encryptPayload, migrateLegacyStoredPayload } from '@/lib/offline/queue';
 
 const square = (lon: number, lat: number, size = 0.001): number[][][] => [[
@@ -63,6 +63,15 @@ describe('field boundary validation', () => {
       const parsed = parseFieldBoundaryGeoJson(JSON.stringify(geometry));
       expect(parsed.ok, JSON.stringify(geometry)).toBe(false);
     }
+  });
+
+  test('detects overlap between two valid field boundaries', () => {
+    const a = JSON.stringify(polygon(square(0, 0)));
+    const overlapping = JSON.stringify(polygon(square(0.0005, 0.0005)));
+    const disjoint = JSON.stringify(polygon(square(1, 1)));
+    expect(fieldBoundariesOverlap(a, overlapping)).toBe(true);
+    expect(fieldBoundariesOverlap(a, disjoint)).toBe(false);
+    expect(fieldBoundariesOverlap(a, '{"type":"Point","coordinates":[0,0]}')).toBe(false);
   });
 
   test('keeps the historical farm boundary contract strict', () => {

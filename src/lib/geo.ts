@@ -192,6 +192,26 @@ export function parseFieldBoundaryGeoJson(raw: string): ParsedFieldBoundary | Bo
   };
 }
 
+/** True when two individually valid field boundaries overlap or touch. Invalid input returns false; callers validate each boundary first. */
+export function fieldBoundariesOverlap(aRaw: string, bRaw: string): boolean {
+  const a = parseFieldBoundaryGeoJson(aRaw);
+  const b = parseFieldBoundaryGeoJson(bRaw);
+  if (!a.ok || !b.ok) return false;
+  const aPolygons = validatedPolygons(a.geometry);
+  const bPolygons = validatedPolygons(b.geometry);
+  return aPolygons.some((pa) => bPolygons.some((pb) => polygonsOverlap(pa, pb)));
+}
+
+function validatedPolygons(geometry: FieldBoundaryGeometry): ValidatedPolygon[] {
+  const coordinates = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+  const polygons: ValidatedPolygon[] = [];
+  for (const [index, polygonCoordinates] of coordinates.entries()) {
+    const validated = validatePolygon(polygonCoordinates, index);
+    if (validated.ok) polygons.push(validated.value);
+  }
+  return polygons;
+}
+
 function validatePolygon(raw: unknown, index: number):
   | { ok: true; value: ValidatedPolygon; vertices: number }
   | BoundaryRejection {

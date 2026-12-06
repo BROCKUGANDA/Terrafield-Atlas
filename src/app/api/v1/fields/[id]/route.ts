@@ -6,6 +6,7 @@ import {
 } from '@/lib/api/helpers';
 import { canReadResource, canWriteResource, requirePermission, resolveTenantContext } from '@/lib/tenancy';
 import { fieldPatchSchema, fieldUpdateData } from '@/lib/offline/domain';
+import { fieldBoundariesOverlap } from '@/lib/geo';
 
 type FieldCtx = { params: Promise<{ id: string }> };
 
@@ -31,6 +32,11 @@ export const PATCH = apiHandler<FieldCtx>((req, { correlationId, params }) => wi
     return errorResponse(409, 'VERSION_CONFLICT', 'field changed on the server; refetch before updating', correlationId, { currentVersion: existing.version });
   }
   const data = fieldUpdateData(parsed.data);
+  if (typeof data.boundaryGeoJson === 'string') {
+    const siblings = await db.field.findMany({ where: { farmId: existing.farmId, id: { not: id } }, select: { id: true, name: true, boundaryGeoJson: true } });
+    const conflict = siblings.find((sibling) => sibling.boundaryGeoJson && fieldBoundariesOverlap(data.boundaryGeoJson as string, sibling.boundaryGeoJson));
+    if (conflict) return errorResponse(400, 'FIELD_BOUNDARY_OVERLAP', 'field boundary overlaps an existing field on this farm', correlationId, { conflictingFieldId: conflict.id, conflictingFieldName: conflict.name });
+  }
   return {
     commit: async (tx) => {
       let field;
