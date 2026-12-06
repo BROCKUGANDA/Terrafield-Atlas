@@ -101,7 +101,7 @@ export async function decryptPayload(stored: StoredPayload, key: CryptoKey | nul
 }
 
 /** Count stored rows still in the legacy plaintext ('none') format. */
-export function countLegacyPlaintextRows(rows: readonly { payload: { encryption: string } }[]): number {
+export function countLegacyPlaintextRows(rows: readonly { payload: StoredPayload }[]): number {
   return rows.filter((row) => row.payload.encryption === 'none').length;
 }
 
