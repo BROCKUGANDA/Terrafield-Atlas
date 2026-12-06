@@ -154,6 +154,68 @@ async function sourceDiscover() {
   return { sources, source: 'TerraField source registry', limitations: ['Registration does not imply NASA endorsement or unrestricted commercial licensing.'] };
 }
 
+
+export interface EvidenceContract {
+  geographicContext: AnalysisPlan['geographicScope'];
+  observationPeriod: AnalysisPlan['dateRange'];
+  evidenceReferences: { sourceType: string; sourceId: string; uri?: string }[];
+  freshness: { state: 'reported' | 'not_reported'; retrievedAt: string | null; checkedAt: string | null };
+  confidence: { state: 'not_computed'; note: string };
+  missingInformation: string[];
+  limitations: string[];
+  recommendedNextStep: string;
+}
+
+function firstStringField(value: unknown, key: string, depth = 0): string | null {
+  if (!value || typeof value !== 'object' || depth > 4) return null;
+  if (Array.isArray(value)) {
+    for (const item of value) { const found = firstStringField(item, key, depth + 1); if (found) return found; }
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const direct = record[key];
+  if (typeof direct === 'string' && direct.trim()) return direct;
+  for (const child of Object.values(record)) { const found = firstStringField(child, key, depth + 1); if (found) return found; }
+  return null;
+}
+
+const NEXT_STEPS: Record<AnalysisPlan['intent'], string> = {
+  'portfolio.summary': 'Open Farm Workspace to inspect the farms included in this summary.',
+  'climate.trend': 'Open the trend job result and check observation coverage before interpreting change.',
+  'fire.summary': 'Verify detections in Fire Intelligence before treating thermal anomalies as confirmed fires.',
+  'agronomy.context': 'Open Rotation Planner for factor-level scenario comparison.',
+  'source.discover': 'Check System Health probes for live availability before relying on a source.',
+  'unsupported': 'Rephrase as a portfolio, climate, fire, agronomy, or source-discovery request.',
+};
+
+/** Directive 5.3 evidence contract: derived only from the plan and actual tool results; absent freshness/confidence stays explicitly absent. */
+export function buildEvidenceContract(
+  plan: AnalysisPlan,
+  results: Record<string, unknown>,
+  evidence: { sourceType: string; sourceId: string; uri?: string }[],
+): EvidenceContract {
+  const retrievedAt = firstStringField(results, 'retrievedAt');
+  const checkedAt = firstStringField(results, 'checkedAt');
+  const missingInformation: string[] = [];
+  if (evidence.length === 0) missingInformation.push('No evidence references were recorded for this run.');
+  for (const [tool, result] of Object.entries(results)) {
+    if (result && typeof result === 'object' && !Array.isArray(result) && (result as Record<string, unknown>).truncated === true) {
+      missingInformation.push(`${tool}: result was truncated; not all records are included.`);
+    }
+  }
+  if (!retrievedAt && !checkedAt) missingInformation.push('Tool results did not report retrieval freshness; treat recency as unknown.');
+  return {
+    geographicContext: plan.geographicScope,
+    observationPeriod: plan.dateRange,
+    evidenceReferences: evidence,
+    freshness: { state: retrievedAt || checkedAt ? 'reported' : 'not_reported', retrievedAt, checkedAt },
+    confidence: { state: 'not_computed', note: 'Deterministic tools do not compute a confidence score; uncertainty is expressed through limitations and missing-data reporting.' },
+    missingInformation,
+    limitations: plan.limitations,
+    recommendedNextStep: NEXT_STEPS[plan.intent],
+  };
+}
+
 export async function executeAgentRun(runId: string, context: TenantContext): Promise<unknown> {
   const run = await db.agentRun.findUniqueOrThrow({ where: { id: runId } });
   if (run.ownerId !== context.userId || run.organizationId !== context.organizationId) throw new Error('agent run is not accessible');
@@ -179,7 +241,7 @@ export async function executeAgentRun(runId: string, context: TenantContext): Pr
       throw error;
     }
   }
-  const audited = { results, evidence, limitations: plan.limitations, auditedAt: new Date().toISOString() };
+  const audited = { results, evidence, evidenceContract: buildEvidenceContract(plan, results, evidence), limitations: plan.limitations, auditedAt: new Date().toISOString() };
   await db.$transaction(async (tx) => {
     for (const item of evidence) await tx.evidenceReference.create({ data: { agentRunId: runId, ...item } });
     await tx.agentRun.update({ where: { id: runId }, data: { status: 'succeeded', resultJson: JSON.stringify(audited), limitationsJson: JSON.stringify(plan.limitations), finishedAt: new Date() } });
