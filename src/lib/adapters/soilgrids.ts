@@ -83,8 +83,8 @@ async function refreshSoilGrids(lat: number, lon: number, cacheKey: string, corr
     datasetId: 'SoilGrids v2.0 (ISRIC)',
     operation: 'point-query',
     correlationId,
-    // One attempt with a generous bound: retrying a minute-long query doubles latency without improving odds.
-    maxAttempts: 1,
+    // Generous bound: measured single-property queries take ~33s; retry once for transient failures.
+    maxAttempts: 2,
     timeoutMs: 120_000,
   });
   if (!outcome.ok) throw new ProviderUnavailableError('SOILGRIDS', outcome.errorDetail ?? `HTTP ${outcome.status}`);
