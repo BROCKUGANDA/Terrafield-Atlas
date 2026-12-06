@@ -64,7 +64,9 @@ export async function fetchSoilGridsPoint(
   const requestLon = Number(lon.toFixed(4));
   const cacheKey = `SOILGRIDS:point:v3:${canonicalKey({ lat: requestLat, lon: requestLon })}`;
   const refresh = () => refreshSoilGrids(requestLat, requestLon, cacheKey, correlationId);
-  return isPrivateProvider() ? refresh() : redisRuntime().singleFlight(`refresh:${cacheKey}`, refresh, { ttlMs: 60_000, lockMs: 60_000 });
+  // SoilGrids point queries routinely take 30-90s (measured 33s for one
+  // property); the single-flight lock must outlive a refresh or stampedes follow.
+  return isPrivateProvider() ? refresh() : redisRuntime().singleFlight(`refresh:${cacheKey}`, refresh, { ttlMs: 60_000, lockMs: 150_000 });
 }
 
 async function refreshSoilGrids(lat: number, lon: number, cacheKey: string, correlationId?: string): Promise<SoilGridsResult> {
@@ -81,8 +83,9 @@ async function refreshSoilGrids(lat: number, lon: number, cacheKey: string, corr
     datasetId: 'SoilGrids v2.0 (ISRIC)',
     operation: 'point-query',
     correlationId,
-    maxAttempts: 2,
-    timeoutMs: 30_000,
+    // One attempt with a generous bound: retrying a minute-long query doubles latency without improving odds.
+    maxAttempts: 1,
+    timeoutMs: 120_000,
   });
   if (!outcome.ok) throw new ProviderUnavailableError('SOILGRIDS', outcome.errorDetail ?? `HTTP ${outcome.status}`);
 
