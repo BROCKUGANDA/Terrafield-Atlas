@@ -30,7 +30,10 @@ trap cleanup EXIT
 
 psql "$admin_url" -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$drill_db\";" >/dev/null
 pg_dump "$RESTORE_DRILL_DATABASE_URL" -Fc -f "$workdir/source.dump"
-pg_restore --no-owner --no-privileges -d "${base%/*}/$drill_db" "$workdir/source.dump"
+# Newer pg_dump clients emit SET transaction_timeout, unknown to older servers; strip it before replay.
+pg_restore --no-owner --no-privileges --file="$workdir/restore.sql" "$workdir/source.dump"
+grep -v '^SET transaction_timeout' "$workdir/restore.sql" > "$workdir/restore.filtered.sql"
+psql "${base%/*}/$drill_db" --single-transaction --set=ON_ERROR_STOP=1 --file="$workdir/restore.filtered.sql" >/dev/null
 
 source_migrations="$(psql "$RESTORE_DRILL_DATABASE_URL" -Atc 'SELECT count(*) FROM "_prisma_migrations";')"
 restored_migrations="$(psql "${base%/*}/$drill_db" -Atc 'SELECT count(*) FROM "_prisma_migrations";')"
