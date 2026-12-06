@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -11,7 +11,7 @@ export interface EdgeRegisterValidation {
   categoryCount: number;
 }
 
-export function validateEdgeCaseRegister(markdown: string): EdgeRegisterValidation {
+export function validateEdgeCaseRegister(markdown: string, fileExists?: (path: string) => boolean): EdgeRegisterValidation {
   const issues: string[] = [];
   const lines = markdown.split(/\r?\n/);
   const summaryEnd = lines.findIndex((line) => line.startsWith('## 1.'));
@@ -55,6 +55,9 @@ export function validateEdgeCaseRegister(markdown: string): EdgeRegisterValidati
     if (automation === 'Existing coverage' && !/^(tests|mini-services)\//.test(testLocation)) {
       issues.push(`line ${index + 1} (${id}) claims existing coverage without a test-file path`);
     }
+    if (automation === 'Existing coverage' && /^(tests|mini-services)\//.test(testLocation) && fileExists && !fileExists(testLocation)) {
+      issues.push(`line ${index + 1} (${id}) claims existing coverage at missing test file ${testLocation}`);
+    }
     if (testLocation.startsWith('planned:') && automation !== 'Planned') {
       issues.push(`line ${index + 1} (${id}) uses planned: location without Planned status`);
     }
@@ -77,7 +80,7 @@ export function validateEdgeCaseRegister(markdown: string): EdgeRegisterValidati
 if (import.meta.main) {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const markdown = readFileSync(join(root, 'docs/testing/TERRAFIELD_EDGE_CASE_REGISTER.md'), 'utf8');
-  const result = validateEdgeCaseRegister(markdown);
+  const result = validateEdgeCaseRegister(markdown, (path) => existsSync(join(root, path)));
   if (result.issues.length > 0) {
     console.error(result.issues.join('\n'));
     process.exitCode = 1;

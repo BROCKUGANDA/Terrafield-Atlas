@@ -27,3 +27,17 @@ test('duplicate case IDs are rejected', () => {
   ].join('\n');
   expect(validateEdgeCaseRegister(register).issues).toContain('duplicate case ID DEMO-001');
 });
+
+test('existing-coverage claims are rejected when the named test file is missing', () => {
+  const register = [
+    '| Category | ID prefix | Required minimum | Register cases | Surplus | Rationale |',
+    '| --- | --- | ---: | ---: | ---: | --- |',
+    '| Demo cases | DEMO | 1 | 1 | 0 | test |',
+    '## 1. Demo',
+    '| ID | Feature | Preconditions | Input | Unusual/failure condition | Expected result | Security implication | Recovery | Automation | Test location |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| DEMO-001 | demo | ready | input | edge | safe | tenant | retry | Existing coverage | tests/demo.test.ts |',
+  ].join('\n');
+  expect(validateEdgeCaseRegister(register, () => false).issues).toContain('line 7 (DEMO-001) claims existing coverage at missing test file tests/demo.test.ts');
+  expect(validateEdgeCaseRegister(register, () => true).issues).toEqual([]);
+});

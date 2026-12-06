@@ -92,12 +92,6 @@ const NOT_CLAIMS = [
   'Missing measurements reduce confidence; they are never filled with invented values.',
 ];
 
-/* Motion contract: staggered fade-up, viewport-gated below the fold. */
-const fadeUp = {
-  initial: { opacity: 0, y: 14 },
-  whileInView: { opacity: 1, y: 0 },
-  viewport: { once: true, margin: '-80px' },
-} as const;
 
 // ---------------------------------------------------------------------------
 // A/B: deterministic public assignment; only verified same-origin account
@@ -488,7 +482,7 @@ export function LandingView() {
           />
         </div>
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {FEATURES.map((f, i) => (
+          {FEATURES.map((f) => (
             <article className="hud hud-calm p-4 sm:p-5" key={f.title}>
               <span
                 className={cn(
