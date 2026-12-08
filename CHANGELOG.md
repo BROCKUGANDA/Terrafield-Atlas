@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.8.0](https://github.com/BROCKUGANDA/Terrafield-Atlas/compare/v0.7.0...v0.8.0) (2026-12-08)
+
+
+### Features
+
+* **ws8:** opt-in evidence-grounded model gateway and run notifier hook ([43bb642](https://github.com/BROCKUGANDA/Terrafield-Atlas/commit/43bb642507b69a7b7bc1b21b3cdfff379180c86a))
+
+
+### Bug Fixes
+
+* **a11y:** include visible YoY button text in accessible names ([1ce7da2](https://github.com/BROCKUGANDA/Terrafield-Atlas/commit/1ce7da21a5533ac28faef888fbee3250a076fb21))
+* **deploy:** derive DATABASE_URL from compose when prod .env omits it ([fcb15bf](https://github.com/BROCKUGANDA/Terrafield-Atlas/commit/fcb15bf2b9c4d2780b1ab82032c6959b726b413b))
+* **deploy:** make release script executable and invoke via bash ([5097b45](https://github.com/BROCKUGANDA/Terrafield-Atlas/commit/5097b451ace4883e23d9aa0b8154e60a551bbfba))
+* **deploy:** transfer image tar via production disk, not tmpfs /tmp ([2181d32](https://github.com/BROCKUGANDA/Terrafield-Atlas/commit/2181d3264455799b30e34322524f7fb3fb089c19))
+* **deploy:** use -f flags in COMPOSE_FILES defaults for docker compose v2 ([20fcac4](https://github.com/BROCKUGANDA/Terrafield-Atlas/commit/20fcac40fffa88ce8ef59614d07f66beb3143c45))
+* **soilgrids:** allow 120s for slow point queries with single attempt ([9029bb3](https://github.com/BROCKUGANDA/Terrafield-Atlas/commit/9029bb36f0f3dd591279ffccc4afb90d19f257a3))
+* **soilgrids:** keep one retry within the generous timeout bound ([d05e48f](https://github.com/BROCKUGANDA/Terrafield-Atlas/commit/d05e48f2f7f37183713fc0792b4e852af85cbce3))
+* **sources:** stack the source and dataset tables as labelled cards on phones ([ac686e3](https://github.com/BROCKUGANDA/Terrafield-Atlas/commit/ac686e3836d4d5890d06be480ab17ab456cf704f))
+
 ## [0.7.0](https://github.com/BROCKUGANDA/Terrafield-Atlas/compare/v0.6.0...v0.7.0) (2026-12-06)
 
 
