@@ -679,6 +679,48 @@ body:has(.console-shell) .marketing-footer { display: none; }
   font-size: 0.75rem;
   color: var(--dim);
 }
+/* Phones: the 900px-wide registers become stacked cards instead of a
+   sideways scroll. Each cell carries its column label from data-label. */
+@media (max-width: 640px) {
+  .mc-table.cardable {
+    min-width: 0;
+  }
+  .mc-table.cardable thead {
+    display: none;
+  }
+  .mc-table.cardable,
+  .mc-table.cardable tbody,
+  .mc-table.cardable tr,
+  .mc-table.cardable td {
+    display: block;
+    width: 100%;
+  }
+  .mc-table.cardable tr {
+    padding: 10px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--edge) 60%, transparent);
+  }
+  .mc-table.cardable td {
+    display: grid;
+    grid-template-columns: 6.5rem 1fr;
+    gap: 8px;
+    max-width: none;
+    padding: 4px 8px;
+  }
+  .mc-table.cardable td::before {
+    content: attr(data-label);
+    font-family: var(--font-space-grotesk);
+    font-size: 0.5625rem;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--faint);
+  }
+  .mc-table.cardable td:first-child {
+    display: block;
+  }
+  .mc-table.cardable td:first-child::before {
+    content: none;
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Print-light theme — field documents print clean on white            */
