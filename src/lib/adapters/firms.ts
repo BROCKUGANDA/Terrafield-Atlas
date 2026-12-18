@@ -143,37 +143,42 @@ export async function fetchFirmsAreaCsv(
     }
   }
 
-  // ---- path 2: keyless continental 24 h archive (VIIRS S-NPP C2) ----
+  // ---- path 2: keyless 24 h archive (VIIRS S-NPP C2) ----
+  // NASA retired most per-continent files; the Global file is the stable,
+  // documented endpoint (verified 200 while SUOMI_VIIRS_C2_Africa_24h.csv 404s).
+  // Try the regional bucket first for smaller payloads, then fall back to Global.
   const region = regionFileForBbox(bbox);
-  const csvUrl = `https://firms.modaps.eosdis.nasa.gov/data/active_fire/suomi-viirs-c2/csv/SUOMI_VIIRS_C2_${region}_24h.csv`;
-  attempted.push(`keyless continental archive: ${region} 24 h`);
-  try {
-    const outcome = await resilientFetch(csvUrl, {
-      provider: 'FIRMS',
-      datasetId: `VIIRS_SNSP_C2_${region}`,
-      operation: 'regional-csv',
-      correlationId,
-      maxAttempts: 1,
-      timeoutMs: 25_000,
-    });
-    if (outcome.ok) {
-      const { rows, invalidKey } = parseFirmsCsv(new TextDecoder().decode(outcome.body));
-      if (invalidKey) throw new Error('FIRMS returned an error instead of archive CSV');
-      // continental file: keep only rows inside the requested bbox
-      const clipped = rows.filter(
-        (r) => r.latitude >= bbox.south && r.latitude <= bbox.north && r.longitude >= bbox.west && r.longitude <= bbox.east,
-      );
-      return {
-        configured: Boolean(key),
-        served: 'firms-csv',
-        rows: clipped,
-        attempted,
-        note: `FIRMS keyless continental archive (${region}, 24 h): ${clipped.length} row(s) inside the requested bbox of ${rows.length} total.`,
-      };
+  const archiveBase = 'https://firms.modaps.eosdis.nasa.gov/data/active_fire/suomi-viirs-c2/csv';
+  for (const archiveName of [`SUOMI_VIIRS_C2_${region}_24h.csv`, 'SUOMI_VIIRS_C2_Global_24h.csv']) {
+    attempted.push(`keyless archive: ${archiveName}`);
+    try {
+      const outcome = await resilientFetch(`${archiveBase}/${archiveName}`, {
+        provider: 'FIRMS',
+        datasetId: `VIIRS_SNSP_C2_${archiveName.replace(/^SUOMI_VIIRS_C2_|_24h\.csv$/g, '')}`,
+        operation: 'regional-csv',
+        correlationId,
+        maxAttempts: 1,
+        timeoutMs: 25_000,
+      });
+      if (outcome.ok) {
+        const { rows, invalidKey } = parseFirmsCsv(new TextDecoder().decode(outcome.body));
+        if (invalidKey) throw new Error('FIRMS returned an error instead of archive CSV');
+        // archive file: keep only rows inside the requested bbox
+        const clipped = rows.filter(
+          (r) => r.latitude >= bbox.south && r.latitude <= bbox.north && r.longitude >= bbox.west && r.longitude <= bbox.east,
+        );
+        return {
+          configured: Boolean(key),
+          served: 'firms-csv',
+          rows: clipped,
+          attempted,
+          note: `FIRMS keyless archive (${archiveName}, 24 h): ${clipped.length} row(s) inside the requested bbox of ${rows.length} total.`,
+        };
+      }
+      attempted.push(`archive ${archiveName} answered HTTP ${outcome.status}`);
+    } catch (err) {
+      attempted.push(`archive ${archiveName} unreachable (${err instanceof Error ? err.message : 'network error'})`);
     }
-    attempted.push(`continental archive answered HTTP ${outcome.status}`);
-  } catch (err) {
-    attempted.push(`continental archive unreachable (${err instanceof Error ? err.message : 'network error'})`);
   }
 
   // ---- both FIRMS paths failed: report honestly, name the live path ----
