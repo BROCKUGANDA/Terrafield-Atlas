@@ -8,6 +8,7 @@ import { AccountAccessError } from '@/lib/account-access';
 import { canReadResource, requirePermission, resolveTenantContext } from '@/lib/tenancy';
 import { assertEntitlement } from '@/lib/commercial';
 import { enqueueJob, jobUrl } from '@/lib/queue';
+import { latestFireArchiveDay } from '@/lib/source-health';
 import type { FireDetection } from '@/lib/adapters/gibsFires';
 
 const snapshotLimit = 5_000;
@@ -152,6 +153,13 @@ export const GET = apiHandler(async (req, { correlationId }) => {
   }
   if (from < FIRE_ARCHIVE_START) {
     return jsonResponse({ error: { code: 'VALIDATION_ERROR', message: `VIIRS fire archive starts ${FIRE_ARCHIVE_START}`, correlationId } }, { status: 400, correlationId });
+  }
+  // The GIBS archive lags: dates after its published end have no tiles at all,
+  // so an ingest for "today" would spend a job decoding guaranteed 404s. Fail
+  // fast with the real archive end instead of reporting fake empty days.
+  const archiveEnd = await latestFireArchiveDay();
+  if (to > archiveEnd) {
+    return jsonResponse({ error: { code: 'VALIDATION_ERROR', message: `VIIRS fire archive is published up to ${archiveEnd}; request to <= ${archiveEnd}`, correlationId } }, { status: 400, correlationId });
   }
 
   if (farm?.ownerId && farmId) {

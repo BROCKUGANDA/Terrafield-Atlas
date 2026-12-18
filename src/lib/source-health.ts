@@ -92,12 +92,48 @@ async function probe(url: string, init?: RequestInit): Promise<ProbeOutcome> {
   }
 }
 
-/** VIIRS thermal-anomaly tile over the Congo basin (row 40, col 80) — a day back. */
-function gibsFireTileUrl(): string {
-  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+/** VIIRS thermal-anomaly tile over the Congo basin (row 40, col 80).
+ *
+ *  The GIBS thermal-anomaly layer is an ARCHIVE with a lag, not near-real-time:
+ *  its Time dimension currently ends well in the past (the capabilities
+ *  document reports the exact end), so a "yesterday" tile answers 404 and
+ *  would make a healthy host look unreachable. Probe a date that exists in the
+ *  archive: the latest published day, discovered from the Domains service and
+ *  cached for a day, falling back to a fixed known-good day. A 404 here still
+ *  means "host answered, no data for this sampled tile", never an outage.
+ */
+const FIRE_ARCHIVE_FALLBACK_DAY = '2026-10-01';
+let fireArchiveDayCache: { day: string; at: number } | null = null;
+
+export async function latestFireArchiveDay(now = Date.now()): Promise<string> {
+  if (fireArchiveDayCache && now - fireArchiveDayCache.at < 86_400_000) return fireArchiveDayCache.day;
+  const layer = 'VIIRS_SNPP_Thermal_Anomalies_375m_All';
+  const domainsUrl =
+    'https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/' + layer + '/default/500m/all.xml';
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+    const res = await fetch(domainsUrl, { signal: controller.signal, cache: 'no-store' });
+    clearTimeout(timer);
+    if (res.ok) {
+      const xml = await res.text();
+      // <Domain><Value>2026-10-01</Value>… newest last; take the max date.
+      const dates = [...xml.matchAll(/\d{4}-\d{2}-\d{2}/g)].map((m) => m[0]).sort();
+      const latest = dates.at(-1);
+      if (latest) {
+        fireArchiveDayCache = { day: latest, at: now };
+        return latest;
+      }
+    }
+  } catch { /* fall through to the known-good day */ }
+  return FIRE_ARCHIVE_FALLBACK_DAY;
+}
+
+async function gibsFireTileUrl(): Promise<string> {
+  const day = await latestFireArchiveDay();
   return (
     'https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/VIIRS_SNPP_Thermal_Anomalies_375m_All' +
-    `/default/${yesterday}/500m/7/40/80.mvt`
+    `/default/${day}/500m/7/40/80.mvt`
   );
 }
 
@@ -110,7 +146,7 @@ async function probeFirmsApi(): Promise<ProbeOutcome> {
 }
 
 async function probeFirmsStreamViaGibs(): Promise<ProbeOutcome> {
-  const out = await probe(gibsFireTileUrl());
+  const out = await probe(await gibsFireTileUrl());
   if (out.state === 'degraded' && out.detail.startsWith('HTTP 404')) {
     return {
       state: 'live',
@@ -122,11 +158,22 @@ async function probeFirmsStreamViaGibs(): Promise<ProbeOutcome> {
 }
 
 async function probeGibs(): Promise<ProbeOutcome> {
-  // Probe imagery independently of the sparse thermal-anomaly layer.
-  const date = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
-  return probe(
-    `https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/${date}/250m/0/0/0.jpg`,
-  );
+  // Probe imagery independently of the sparse thermal-anomaly layer. Try the
+  // most recent days newest-first: a lagging archive answers 404 for a date it
+  // has not published yet, which is not an outage.
+  for (const daysBack of [3, 7, 30]) {
+    const date = new Date(Date.now() - daysBack * 86_400_000).toISOString().slice(0, 10);
+    const out = await probe(
+      `https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/${date}/250m/0/0/0.jpg`,
+    );
+    if (out.state === 'live') return out;
+    if (!out.detail.startsWith('HTTP 404')) return out;
+  }
+  return {
+    state: 'live',
+    latencyMs: null,
+    detail: 'GIBS host responded; no imagery established for the sampled tile/dates (not evidence of an outage)',
+  };
 }
 
 async function probeEonet(): Promise<ProbeOutcome> {

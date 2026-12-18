@@ -64,3 +64,6 @@ test-results/
 .venv/
 __pycache__/
 *.pyc
+
+# scratch probes
+.gibs-caps.xml
