@@ -13,6 +13,7 @@ if (process.env.PRIVATE_WATCHLIST_WORKER !== '1') {
   }, 65_000);
 } else {
   const database = await createPostgresTestDatabase('private_watchlist');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   process.env.DIGEST_PUSH_OFF = '0';
   process.env.DIGEST_WEBHOOK_OFF = '0';
@@ -110,6 +111,7 @@ if (process.env.PRIVATE_WATCHLIST_WORKER !== '1') {
       sendEmail.mockRestore();
       sendWebhook.mockRestore();
       await db.$disconnect();
+      if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
       await database.drop();
     }
   }, 20_000);

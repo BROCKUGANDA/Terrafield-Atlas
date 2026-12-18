@@ -9,7 +9,7 @@
     "worker": "bun src/lib/jobs/worker.ts",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "bun test tests/",
+    "test": "bun test --isolate tests/",
     "bench": "vitest bench --run",
     "test:integration": "bun scripts/run-integration-tests.ts",
     "test:edge-register": "bun scripts/check-edge-case-register.ts",

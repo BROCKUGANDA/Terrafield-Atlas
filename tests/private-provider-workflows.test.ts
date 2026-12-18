@@ -16,6 +16,7 @@ if (process.env.PRIVATE_PROVIDER_WORKER !== '1') {
   }, 65_000);
 } else {
   const database = await createPostgresTestDatabase('private_provider');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   process.env.NEXTAUTH_SECRET = 'private-provider-test-secret';
   process.env.NEXTAUTH_URL = 'https://private-provider.example.test';
@@ -30,14 +31,18 @@ if (process.env.PRIVATE_PROVIDER_WORKER !== '1') {
   const { executeJob } = await import('@/lib/jobs/handlers');
   const origin = process.env.NEXTAUTH_URL;
   const ctx = <T extends Record<string, string> = Record<string, string>>(params: T = {} as T) => ({ params: Promise.resolve(params) });
+  // Unique client address per run: the ingest route rate-limits per clientKey
+  // (x-real-ip), and a shared 'local' bucket makes a repeat run spuriously 429.
+  const clientIp = `203.0.113.${Math.floor(Math.random() * 250) + 1}`;
   const request = (path: string, method: string, cookie?: string, body?: unknown) => new NextRequest(`${origin}/api/v1/${path}`, {
-    method, headers: { origin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+    method, headers: { origin, 'x-real-ip': clientIp, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const originalFetch = globalThis.fetch;
   afterAll(async () => {
     globalThis.fetch = originalFetch;
     await db.$disconnect();
+    if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
     await database.drop();
   });
 

@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 import { createPostgresTestDatabase, deployMigrations } from './postgres-test-database';
 
 const database = await createPostgresTestDatabase('market_semantics');
+const __previousDatabaseUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL = database.url;
 const migration = deployMigrations(database.url);
 if (migration.status !== 0) throw new Error(`${migration.stdout}\n${migration.stderr}`);
@@ -22,6 +23,7 @@ const csv = [
 
 afterAll(async () => {
   await db.$disconnect();
+  if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
   await database.drop();
 });
 

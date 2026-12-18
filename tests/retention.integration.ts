@@ -2,6 +2,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { createPostgresTestDatabase, deployMigrations } from './postgres-test-database';
 
 const database = await createPostgresTestDatabase('retention');
+const __previousDatabaseUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL = database.url;
 process.env.WATCH_SCHEDULER_OFF = '1';
 const setup = deployMigrations(database.url);
@@ -12,6 +13,7 @@ const { cleanupRetention } = await import('@/lib/retention');
 
 afterAll(async () => {
   await db.$disconnect();
+  if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
   await database.drop();
 }, 30_000);
 

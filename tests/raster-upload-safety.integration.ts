@@ -18,6 +18,7 @@ if (process.env.RASTER_UPLOAD_WORKER !== '1') {
   }, 185_000);
 } else {
   const database = await createPostgresTestDatabase('raster_upload');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   process.env.NEXTAUTH_SECRET = 'raster-upload-test-secret-not-production';
   process.env.NEXTAUTH_URL = 'https://raster-upload.example.test';
@@ -142,6 +143,7 @@ if (process.env.RASTER_UPLOAD_WORKER !== '1') {
     globalThis.fetch = originalFetch;
     await db.$disconnect();
     await redisRuntime().close();
+    if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
     await database.drop();
   });
 

@@ -20,6 +20,7 @@ if (process.env.TERRAFIELD_FIELD_OFFLINE_WORKER !== '1') {
   const database = provisionedUrl
     ? { url: provisionedUrl, drop: async () => undefined }
     : await createPostgresTestDatabase('field_offline');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   process.env.NEXTAUTH_SECRET = 'field-offline-test-secret-not-production';
   process.env.NEXTAUTH_URL = 'https://field-offline.example.test';
@@ -89,6 +90,7 @@ if (process.env.TERRAFIELD_FIELD_OFFLINE_WORKER !== '1') {
   afterAll(async () => {
     await db.$disconnect();
     await redisRuntime().close();
+    if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
     await database.drop();
   });
 

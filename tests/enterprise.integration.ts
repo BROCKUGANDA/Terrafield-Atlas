@@ -12,6 +12,7 @@ if (process.env.ENTERPRISE_TEST_WORKER !== '1') {
   }, 185_000);
 } else {
   const database = await createPostgresTestDatabase('enterprise_product');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   process.env.NEXTAUTH_SECRET = 'enterprise-test-secret-not-production';
   process.env.NEXTAUTH_URL = 'https://enterprise.example.test';
@@ -55,6 +56,7 @@ if (process.env.ENTERPRISE_TEST_WORKER !== '1') {
 
   afterAll(async () => {
     await db.$disconnect();
+    if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
     await database.drop();
   });
 

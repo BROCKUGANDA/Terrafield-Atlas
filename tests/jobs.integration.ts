@@ -28,6 +28,7 @@ if (process.env.TERRAFIELD_JOBS_WORKER !== '1') {
   }, 245_000);
 } else {
   const database = await createPostgresTestDatabase('task6_jobs');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   process.env.NEXTAUTH_SECRET = 'task6-jobs-test-secret-not-production';
   process.env.NEXTAUTH_URL = 'https://task6-jobs.example.test';
@@ -117,6 +118,7 @@ if (process.env.TERRAFIELD_JOBS_WORKER !== '1') {
     const { closeJobQueue } = await import('@/lib/queue');
     await closeJobQueue();
     await db.$disconnect();
+    if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
     await database.drop();
   }, 30_000);
 

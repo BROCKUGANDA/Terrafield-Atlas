@@ -8,6 +8,7 @@ import { createEmptyPostgresTestDatabase, deployMigrations, enableTenantRlsTest 
  * migrations, workers) keep the owner connection.
  */
 const database = await createEmptyPostgresTestDatabase('tenant_proxy');
+const __previousDatabaseUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL = database.url;
 const setup = deployMigrations(database.url);
 if (setup.status !== 0) throw new Error(`${setup.stdout}\n${setup.stderr}`);
@@ -52,6 +53,7 @@ const scopedContext = (userId: string | null, organizationId: string | null) => 
 afterAll(async () => {
   await rawDb.$disconnect();
   await db.$disconnect().catch(() => undefined);
+  if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
   await database.drop();
 }, 30_000);
 

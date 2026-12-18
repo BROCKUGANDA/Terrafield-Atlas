@@ -73,6 +73,7 @@ if (process.env.ONCHAIN_PAYMENTS_TEST_WORKER !== '1') {
   const ZERO_TOPIC = `0x${'0'.repeat(64)}`;
 
   const database = await createPostgresTestDatabase('onchain_payments');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   process.env.NEXTAUTH_SECRET = 'onchain-payments-test-secret-not-production';
   process.env.NEXTAUTH_URL = 'https://onchain.example.test';
@@ -291,6 +292,7 @@ if (process.env.ONCHAIN_PAYMENTS_TEST_WORKER !== '1') {
 
   afterAll(async () => {
     await rawDb.$disconnect();
+    if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
     await database.drop();
   });
 

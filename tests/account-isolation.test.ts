@@ -19,6 +19,7 @@ if (process.env.TERRAFIELD_ACCOUNT_TEST_WORKER !== '1') {
   }, 185_000);
 } else {
 const database = await createPostgresTestDatabase('account_isolation');
+const __previousDatabaseUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL = database.url;
 process.env.NEXTAUTH_SECRET = 'account-test-secret-not-a-production-credential';
 process.env.NEXTAUTH_URL = 'https://accounts.example.test';
@@ -102,6 +103,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db.$disconnect();
+  if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
   await database.drop();
 }, 30_000);
 

@@ -40,6 +40,7 @@ if (process.env.RLS_TEST_WORKER !== '1') {
   });
 } else {
   const database = await createEmptyPostgresTestDatabase('rls_product');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   const setup = deployMigrations(database.url);
   if (setup.status !== 0) throw new Error(`${setup.stdout}\n${setup.stderr}`);
@@ -218,6 +219,7 @@ if (process.env.RLS_TEST_WORKER !== '1') {
 
   afterAll(async () => {
     await rawDb.$disconnect();
+    if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
     await database.drop();
   }, 30_000);
 

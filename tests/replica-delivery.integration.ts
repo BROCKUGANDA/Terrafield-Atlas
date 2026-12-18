@@ -15,6 +15,7 @@ if (process.env.TERRAFIELD_REPLICA_WORKER !== '1') {
   }, 185_000);
 } else {
   const database = await createPostgresTestDatabase('task7_replica');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   process.env.WATCH_SCHEDULER_OFF = '1';
   process.env.DIGEST_PUSH_OFF = '0';
@@ -42,6 +43,7 @@ if (process.env.TERRAFIELD_REPLICA_WORKER !== '1') {
     await hubB?.close?.();
     await redisRuntime().close();
     await db.$disconnect();
+    if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
     await database.drop();
   });
 

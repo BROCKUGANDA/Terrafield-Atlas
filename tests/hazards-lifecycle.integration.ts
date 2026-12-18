@@ -17,6 +17,7 @@ if (process.env.TERRAFIELD_HAZARD_WORKER !== '1') {
   }, 185_000);
 } else {
   const database = await createPostgresTestDatabase('hazard_lifecycle');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   process.env.NEXTAUTH_SECRET = 'hazard-lifecycle-test-secret-not-production';
   process.env.NEXTAUTH_URL = 'https://hazards.example.test';
@@ -114,6 +115,7 @@ if (process.env.TERRAFIELD_HAZARD_WORKER !== '1') {
   afterAll(async () => {
     rateLimit.mockRestore();
     await db.$disconnect();
+    if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
     await database.drop();
   });
 

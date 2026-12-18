@@ -47,6 +47,7 @@ if (process.env.PRIVATE_STREAM_WORKER !== '1') {
   }, 65_000);
 } else {
   const database = await createPostgresTestDatabase('private_stream');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   process.env.NEXTAUTH_SECRET = 'private-stream-test-secret-only';
   process.env.DIGEST_PUSH_OFF = '0';
@@ -114,6 +115,7 @@ if (process.env.PRIVATE_STREAM_WORKER !== '1') {
     } finally {
       for (const reader of readers) await reader.cancel();
       await db.$disconnect();
+      if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
       await database.drop();
     }
   }, 30_000);

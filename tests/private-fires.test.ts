@@ -12,6 +12,7 @@ if (process.env.PRIVATE_FIRES_WORKER !== '1') {
   }, 125_000);
 } else {
   const database = await createPostgresTestDatabase('private_fires');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   process.env.NEXTAUTH_SECRET = 'private-fires-test-only-secret';
   process.env.NEXTAUTH_URL = 'https://fires.example.test';
@@ -73,6 +74,7 @@ if (process.env.PRIVATE_FIRES_WORKER !== '1') {
   afterAll(async () => {
     globalThis.fetch = realFetch;
     await db.$disconnect();
+    if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
     await database.drop();
   });
 

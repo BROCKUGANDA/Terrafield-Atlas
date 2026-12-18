@@ -15,6 +15,7 @@ if (process.env.TERRAFIELD_COMMUNITY_RESPONSE_WORKER !== '1') {
   }, 185_000);
 } else {
   const database = await createPostgresTestDatabase('community_response');
+  const __previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = database.url;
   process.env.NEXTAUTH_SECRET = 'community-response-test-secret-not-production';
   process.env.NEXTAUTH_URL = 'https://community-response.example.test';
@@ -98,6 +99,7 @@ if (process.env.TERRAFIELD_COMMUNITY_RESPONSE_WORKER !== '1') {
   afterAll(async () => {
     await db.$disconnect();
     await redisRuntime().close();
+    if (__previousDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = __previousDatabaseUrl;
     await database.drop();
   });
 
