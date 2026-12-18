@@ -19,7 +19,7 @@ test("production migrations use Prisma migrate deploy without data-loss flags", 
 test("quality gates expose explicit lint, typecheck, unit, and integration commands", () => {
   expect(packageJson.scripts.lint).toBe("eslint .");
   expect(packageJson.scripts.typecheck).toBe("tsc --noEmit");
-  expect(packageJson.scripts.test).toBe("bun test tests/");
+  expect(packageJson.scripts.test).toBe("bun test --isolate tests/");
   expect(packageJson.scripts["test:integration"]).toBe("bun scripts/run-integration-tests.ts");
   expect(packageJson.scripts["test:integration"]).not.toContain("file:");
   expect(packageJson.scripts["test:edge-register"]).toBe("bun scripts/check-edge-case-register.ts");
