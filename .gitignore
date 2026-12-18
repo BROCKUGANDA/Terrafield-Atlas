@@ -67,3 +67,9 @@ __pycache__/
 
 # scratch probes
 .gibs-caps.xml
+
+# scratch probes
+.g3857.xml
+.gibs-caps.xml
+.hermes-*.json
+.hermes-*.ts

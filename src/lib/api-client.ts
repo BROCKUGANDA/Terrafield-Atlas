@@ -920,6 +920,8 @@ export interface MapLayerInfo {
   productSource: string;
   limitations: string;
   tileMatrixSet: string;
+  /** Last day this GIBS layer has published tiles for (the archive lags today). */
+  archiveEnd: string | null;
 }
 
 export interface ObservationsResponse {

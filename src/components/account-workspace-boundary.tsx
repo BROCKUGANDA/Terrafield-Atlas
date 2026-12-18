@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession as useAccountSession } from 'next-auth/react';
 import { DEFAULT_ROTATION_DRAFTS, DEFAULT_ROTATION_PRIORITIES, useSession } from '@/components/state/store';
+import { api } from '@/lib/api-client';
 
 export function AccountWorkspaceBoundary() {
   const { data, status } = useAccountSession();
@@ -25,5 +26,20 @@ export function AccountWorkspaceBoundary() {
     });
     void client.resetQueries();
   }, [identity, status, client]);
+
+  // A farm id persisted in browser storage can outlive the farm (deleted,
+  // another workspace, or another account). Every farm-scoped request would
+  // then 404 "record not found", so validate it against the visible farms and
+  // clear it when it no longer resolves.
+  const farms = useQuery({ queryKey: ['farms'], queryFn: api.farms, staleTime: 60_000, retry: 1 });
+  useEffect(() => {
+    if (!farms.isSuccess) return;
+    const active = useSession.getState().activeFarmId;
+    if (!active) return;
+    if (!(farms.data.farms ?? []).some((farm) => farm.id === active)) {
+      useSession.getState().setActiveFarmId(null);
+      void client.invalidateQueries();
+    }
+  }, [farms.isSuccess, farms.data, client]);
   return null;
 }

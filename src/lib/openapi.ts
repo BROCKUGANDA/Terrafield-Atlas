@@ -17,6 +17,9 @@ const internalPaths = {
   '/account/register': {
     post: { summary: 'POST /account/register', responses: { '201': { description: 'OK' }, '400': { description: 'Invalid request' }, '401': { description: 'Authentication required' }, '403': { description: 'Insufficient permission' } } },
   },
+  '/account/password-change': {
+    post: { summary: 'POST /account/password-change', security: [{ sessionCookie: [] }], responses: { '200': { description: 'OK' }, '400': { description: 'Invalid request' }, '401': { description: 'Authentication required' }, '403': { description: 'Insufficient permission' } } },
+  },
   '/account/verify': {
     post: { summary: 'POST /account/verify', responses: { '201': { description: 'OK' }, '400': { description: 'Invalid request' }, '401': { description: 'Authentication required' }, '403': { description: 'Insufficient permission' } } },
   },

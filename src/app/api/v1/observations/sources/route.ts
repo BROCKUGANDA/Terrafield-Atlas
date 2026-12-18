@@ -1,5 +1,5 @@
 import { db } from '@/lib/db';
-import { GIBS_LAYERS } from '@/lib/adapters/gibsLayers';
+import { GIBS_LAYERS, GIBS_ARCHIVE_END_FALLBACK } from '@/lib/adapters/gibsLayers';
 import { apiHandler, jsonResponse } from '@/lib/api/helpers';
 
 /**
@@ -28,6 +28,7 @@ export const GET = apiHandler(async (_req, { correlationId }) => {
       productSource: layer.productSource,
       limitations: layer.limitations,
       tileMatrixSet: layer.tileMatrixSet,
+      archiveEnd: layer.archiveEnd ?? GIBS_ARCHIVE_END_FALLBACK,
     })),
     note: 'The register is first-class provenance: every observation and analysis is traceable to a source and retrieval timestamp.',
     correlationId,

@@ -26,6 +26,8 @@ export interface GibsLayerDef {
   description: string;
   productSource: string; // underlying NASA science product
   limitations: string;
+  /** Last day GIBS has published tiles for this layer (archive lags today). */
+  archiveEnd?: string;
 }
 
 /** Snap a date to the most recent valid MOD13Q1 16-day composite start (Jan 1 + 16k). */
@@ -115,6 +117,15 @@ export const GIBS_LAYERS: GibsLayerDef[] = [
       '9 km grid cell values are regional estimates and DO NOT represent field-scale soil moisture; never used as a substitute for measured soil properties. Values are colormap-rendered for visualization.',
   },
 ];
+
+/**
+ * The newest published day across the rendered GIBS layers. The archive lags
+ * today (GIBS reports its end in the layer's Time dimension), so clients must
+ * clamp requests to it instead of requesting guaranteed-404 current dates.
+ * Resolved lazily and cached for a day by source-health's latestFireArchiveDay,
+ * which reads the same Domains service.
+ */
+export const GIBS_ARCHIVE_END_FALLBACK = '2026-10-01';
 
 export function gibsRasterTileUrl(layerId: string, date: string, z: number, x: number, y: number, fmt: string): string {
   return `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/${layerId}/default/${date}/GoogleMapsCompatible_Level${maxzoomFor(layerId)}/${z}/${y}/${x}.${fmt === 'image/jpeg' ? 'jpg' : 'png'}`;

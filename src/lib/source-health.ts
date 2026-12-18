@@ -236,17 +236,27 @@ async function classify(key: string, out: ProbeOutcome): Promise<ProbeOutcome> {
 }
 
 async function syncDataSourceStatus(sign: SourceSign): Promise<void> {
-  const name =
-    sign.key === 'FIRMS_API' ? 'NASA FIRMS (MODIS + VIIRS active fires)' :
-    sign.key === 'FIRMS_STREAM' ? 'NASA GIBS VIIRS Thermal Anomalies (fire detections)' :
-    sign.key === 'EONET' ? 'NASA EONET v3' :
-    sign.key === 'GIBS' ? 'NASA GIBS' :
-    sign.key === 'NASA_POWER' ? 'NASA POWER' :
-    'ISRIC SoilGrids';
-  const status = sign.state === 'live' ? 'live' : sign.state === 'degraded' ? 'degraded' : 'unreachable';
+  const status = sign.state === 'live' ? 'operational' : sign.state === 'degraded' ? 'degraded' : 'unreachable';
+  // Match every register row this probe covers, by provider AND product text,
+  // not just one hard-coded dataset name: a row left on its seed value would
+  // show a stale status forever.
+  const productNames: Record<string, string[]> = {
+    FIRMS_API: ['FIRMS'],
+    FIRMS_STREAM: ['GIBS VIIRS Thermal Anomalies'],
+    EONET: ['EONET'],
+    GIBS: ['GIBS'],
+    NASA_POWER: ['POWER'],
+    SOILGRIDS: ['SoilGrids'],
+  };
+  const needles = productNames[sign.key] ?? [sign.key];
   await db.dataSource.updateMany({
-    where: { OR: [{ datasetName: name }, { provider: name }] },
-    data: { status },
+    where: {
+      OR: [
+        ...needles.map((needle) => ({ datasetName: { contains: needle } })),
+        ...needles.map((needle) => ({ provider: { contains: needle } })),
+      ],
+    },
+    data: { status, lastCheckedAt: new Date() },
   });
 }
 

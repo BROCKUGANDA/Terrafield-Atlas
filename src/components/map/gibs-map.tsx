@@ -416,6 +416,8 @@ export function GibsMap({ layers, farms, activeFarmId, height = '70vh' }: GibsMa
         >
           {showingFallback
             ? `No imagery for ${fallbackNotice.requested} here; showing latest available tile from ${fallbackNotice.available}.`
+            : activeRasterLayer?.archiveEnd && mapDate > activeRasterLayer.archiveEnd && imageryStatus === 'ready'
+            ? `The NASA GIBS archive is published up to ${activeRasterLayer.archiveEnd}; showing that day. Pick an earlier date to explore.`
             : imageryStatus === 'loading'
             ? 'Loading real NASA GIBS imagery…'
             : imageryStatus === 'no-layer'
@@ -569,5 +571,8 @@ function expandTemplate(layer: MapLayerInfo, date: string): string {
   const fmt = layer.format === 'image/jpeg' ? 'jpg' : 'png';
   const level = layer.tileMatrixSet.replace('GoogleMapsCompatible_Level', '');
   const effDate = layer.id.includes('NDVI_16Day') ? snap16(date) : date;
-  return `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/${layer.id}/default/${effDate}/GoogleMapsCompatible_Level${level}/{z}/{y}/{x}.${fmt}`;
+  // archiveEnd: the layer's last published day. Dates after it have no tiles at
+  // all, so clamp (the UI shows the clamp notice) instead of requesting 404s.
+  const eff = layer.archiveEnd && effDate > layer.archiveEnd ? layer.archiveEnd : effDate;
+  return `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/${layer.id}/default/${eff}/GoogleMapsCompatible_Level${level}/{z}/{y}/{x}.${fmt}`;
 }
