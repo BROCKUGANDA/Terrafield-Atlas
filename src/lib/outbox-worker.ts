@@ -2,6 +2,7 @@ import { db } from '@/lib/db';
 import { decryptSecret } from '@/lib/webhook-crypto';
 import { fetchPinnedPublicUrl } from '@/lib/network-safety';
 import { signWebhookV1, webhookTimestamp } from '@/lib/fires/digest-exit-webhook';
+import { notifyEvent, wantsEmail } from '@/lib/notification-email';
 
 const MAX_ATTEMPTS = 5;
 const WEBHOOK_CLAIM_TTL_MS = 120_000;
@@ -22,6 +23,13 @@ export async function enqueueWebhookDeliveries(limit = 100): Promise<number> {
   });
   let enqueued = 0;
   for (const event of events) {
+    // Email notifications: every event fans out here, whether or not any
+    // webhook endpoint subscribes. Personal events go to their subject,
+    // organization events to the org's owners/admins. Never throws.
+    if (wantsEmail(event.eventType)) {
+      await notifyEvent({ eventType: event.eventType, payload: JSON.parse(event.payload) as Record<string, unknown> })
+        .catch(() => undefined);
+    }
     const organizationId = organizationFromPayload(event.payload);
     if (!organizationId) {
       await db.outboxEvent.update({ where: { id: event.id }, data: { publishedAt: new Date() } }).catch(() => undefined);

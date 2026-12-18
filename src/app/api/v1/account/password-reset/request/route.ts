@@ -52,5 +52,9 @@ export async function POST(req: NextRequest) {
     await db.passwordReset.deleteMany({ where: { tokenHash: tokenHash(token) } });
     return errorResponse(503, 'EMAIL_UNAVAILABLE', 'password-reset email could not be sent; try again later', correlationId);
   }
+  await db.outboxEvent.create({ data: {
+    aggregateType: 'AccountUser', aggregateId: user.id, eventType: 'account.password_reset_requested',
+    payload: JSON.stringify({ email, organizationId: null }),
+  } }).catch(() => undefined);
   return jsonResponse({ ok: true, message: GENERIC_MESSAGE, correlationId }, { status: 202, correlationId });
 }

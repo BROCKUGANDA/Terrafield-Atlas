@@ -45,6 +45,11 @@ export async function POST(req: NextRequest) {
         await db.accountVerification.deleteMany({ where: { tokenHash: tokenHash(token) } });
         return errorResponse(503, 'EMAIL_UNAVAILABLE', 'verification email could not be sent; try again later', correlationId);
       }
+      // Lifecycle event: feeds the owner's email notifications and webhooks.
+      await db.outboxEvent.create({ data: {
+        aggregateType: 'AccountUser', aggregateId: user.id, eventType: 'account.registered',
+        payload: JSON.stringify({ email, organizationId: null }),
+      } }).catch(() => undefined);
     }
     return jsonResponse({ ok: true, message: 'If registration is available for this address, a verification email has been sent.', correlationId }, { status: 202, correlationId });
   } catch {

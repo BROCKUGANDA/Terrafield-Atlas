@@ -147,6 +147,10 @@ const en = {
   'account.signedIn': 'Account signed in',
   'account.backToSignIn': 'Back to sign in',
   'account.updatePassword': 'Update password',
+  'account.changePasswordSummary': 'Change password',
+  'account.currentPassword': 'Current password',
+  'account.changePasswordSuccess': 'Password changed. Other sessions were signed out.',
+  'account.changePasswordFailed': 'Password change failed.',
   'account.chooseNewPassword': 'Choose a new password',
   'account.resetHelp':
     'This single-use link expires one hour after it was sent. Your new password must be at least 12 characters.',
@@ -335,6 +339,10 @@ const sw: Record<TranslationKey, string> = {
   'account.signedIn': 'Umeingia katika akaunti',
   'account.backToSignIn': 'Rudi kwenye ukurasa wa kuingia',
   'account.updatePassword': 'Sasisha nenosiri',
+  'account.changePasswordSummary': 'Badilisha nenosiri',
+  'account.currentPassword': 'Nenosiri la sasa',
+  'account.changePasswordSuccess': 'Nenosiri limebadilishwa. Vikao vingine vimetolewa.',
+  'account.changePasswordFailed': 'Kubadilisha nenosiri kumeshindikana.',
   'account.chooseNewPassword': 'Chagua nenosiri jipya',
   'account.resetHelp':
     'Kiungo hiki cha matumizi ya mara moja kinaisha saa moja baada ya kutumwa. Nenosiri lako jipya lazima liwe na angalau herufi 12.',

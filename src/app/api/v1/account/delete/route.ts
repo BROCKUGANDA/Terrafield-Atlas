@@ -107,6 +107,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    const currentEmail = (await rawDb.accountUser.findUnique({ where: { id: user.id }, select: { email: true } }))?.email ?? '';
     await rawDb.$transaction(async (tx) => {
       const current = await tx.$queryRaw<Array<{ emailVerified: Date | null; sessionVersion: number }>>`
         SELECT "emailVerified", "sessionVersion" FROM "AccountUser" WHERE id = ${user.id} FOR UPDATE
@@ -119,6 +120,12 @@ export async function POST(req: NextRequest) {
         action: 'account.deleted',
         targetId: user.id,
         detail: 'self-service account deletion',
+      } });
+      // Lifecycle event before the row disappears: the payload carries the
+      // address so the notification can still be delivered after deletion.
+      await tx.outboxEvent.create({ data: {
+        aggregateType: 'AccountUser', aggregateId: user.id, eventType: 'account.deleted',
+        payload: JSON.stringify({ email: currentEmail, organizationId: null }),
       } });
       // ApiKey.createdBy is Restrict, so erase owned keys explicitly before the
       // account row; the remaining cascades then have nothing to trip over.

@@ -30,6 +30,7 @@ export function AccountForm() {
   const [blockers, setBlockers] = useState<Record<string, number> | null>(null);
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [resetToken, setResetToken] = useState<string | null>(null);
+  const [passwordMessage, setPasswordMessage] = useState('');
   useEffect(() => { void getProviders().then(providers => setGoogle(Boolean(providers?.google))).catch(() => undefined); }, []);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -41,6 +42,31 @@ export function AccountForm() {
     });
     return () => cancelAnimationFrame(frame);
   }, []);
+  async function submitPasswordChange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPasswordMessage('');
+    const form = new FormData(event.currentTarget);
+    const newPassword = String(form.get('newPassword') || '');
+    if (newPassword !== String(form.get('confirmation') || '')) {
+      setPasswordMessage(t(locale, 'account.passwordMismatch'));
+      return;
+    }
+    setPending(true);
+    try {
+      const response = await fetch('/api/v1/account/password-change', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ currentPassword: String(form.get('currentPassword') || ''), newPassword }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: { message?: string } } | null;
+        setPasswordMessage(body?.error?.message ?? t(locale, 'account.changePasswordFailed'));
+        return;
+      }
+      setPasswordMessage(t(locale, 'account.changePasswordSuccess'));
+      (event.target as HTMLFormElement).reset();
+    } catch { setPasswordMessage(t(locale, 'account.serviceUnavailable')); }
+    finally { setPending(false); }
+  }
   async function submitReset(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setMessage('');
@@ -148,6 +174,16 @@ export function AccountForm() {
       <p className="mt-4 break-all text-muted-foreground">{data.user?.email}</p>
       {inviteToken && <section className="my-6 border border-aqua/40 bg-aqua/5 p-4"><h3 className="font-medium">{t(locale, 'account.inviteTitle')}</h3><p className="mt-2 text-sm text-muted-foreground">{t(locale, 'account.inviteBody')}</p><button type="button" className="mt-3 min-h-11 border border-aqua px-4" disabled={pending} onClick={async () => { setPending(true); try { const result = await api.acceptOrganizationInvitation(inviteToken); setMessage(t(locale, 'account.inviteAccepted', { role: result.role })); setInviteToken(null); const url = new URL(window.location.href); url.searchParams.delete('organizationInvite'); window.history.replaceState({}, '', url); } catch { setMessage(t(locale, 'account.inviteFailed')); } finally { setPending(false); } }}>{pending ? t(locale, 'account.inviteAccepting') : t(locale, 'account.inviteAccept')}</button></section>}
       <Link href="/#view=farm" className="my-6 inline-flex min-h-11 items-center rounded border px-4">{t(locale, 'account.openFarmWorkspace')} →</Link>
+      <details className="mt-8 border-t border-edge pt-5">
+        <summary className="min-h-11 cursor-pointer text-sm underline underline-offset-4">{t(locale, 'account.changePasswordSummary')}</summary>
+        <form className="mt-4 space-y-4" onSubmit={submitPasswordChange}>
+          <label className="block text-sm">{t(locale, 'account.currentPassword')}<input className="mt-2 min-h-11 w-full rounded border border-edge bg-background px-3" name="currentPassword" type="password" autoComplete="current-password" maxLength={1024} required /></label>
+          <label className="block text-sm">{t(locale, 'account.newPassword')}<input className="mt-2 min-h-11 w-full rounded border border-edge bg-background px-3" name="newPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+          <label className="block text-sm">{t(locale, 'account.confirmPassword')}<input className="mt-2 min-h-11 w-full rounded border border-edge bg-background px-3" name="confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+          <button type="submit" disabled={pending} className="min-h-11 rounded border border-aqua bg-aqua/10 px-4 text-sm disabled:opacity-50">{pending ? t(locale, 'account.pleaseWait') : t(locale, 'account.updatePassword')}</button>
+          {passwordMessage && <p role="status" className="text-sm leading-relaxed">{passwordMessage}</p>}
+        </form>
+      </details>
       <button type="button" className="block min-h-11 underline underline-offset-4" onClick={() => void signOut({ callbackUrl: '/account' })}>{t(locale, 'account.signOutAccount')}</button>
       <details className="mt-8 border-t border-edge pt-5">
         <summary className="min-h-11 cursor-pointer text-sm underline underline-offset-4">{t(locale, 'account.deleteSummary')}</summary>
