@@ -26,7 +26,8 @@
     "provider:smoke": "bun scripts/provider-smoke.ts",
     "scanner:smoke": "bun scripts/scanner-smoke.ts",
     "test:a11y": "node tests/a11y-browser.cjs",
-    "test:restore": "bash scripts/postgres-restore-drill.sh"
+    "test:restore": "bash scripts/postgres-restore-drill.sh",
+    "test:openapi": "bun test tests/openapi-coverage.test.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

@@ -15,7 +15,7 @@ const schema = z.object({
 
 export const GET = apiHandler(async (req, { correlationId }) => {
   const context = await resolveTenantContext(req);
-  if (!context.organizationId) return jsonResponse({ webhooks: [] }, { correlationId });
+  if (!context.organizationId) return errorResponse(400, 'ORGANIZATION_REQUIRED', 'webhooks require an organization workspace', correlationId);
   requirePermission(context, 'webhook.manage');
   const webhooks = await db.webhookEndpoint.findMany({
     where: { organizationId: context.organizationId },
